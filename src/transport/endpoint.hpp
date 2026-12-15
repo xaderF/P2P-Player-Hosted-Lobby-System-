@@ -57,7 +57,7 @@ struct EndpointConfig {
     /// Accept Hello from unknown peers (true on a lobby host).
     bool accept_incoming = false;
     std::size_t max_connections = 8;
-    ConnectionConfig connection;
+    ConnectionConfig connection{};
 };
 
 struct EndpointStats {

@@ -162,7 +162,7 @@ private:
 
     // Incoming packets.
     AckTracker received_;
-    bool ack_pending_ = false;  ///< Received something not yet acked back.
+    bool ack_pending_ = false;  ///< Received something that wants an ack, not yet sent.
     std::optional<std::uint16_t> last_unreliable_seq_;
 
     // Reliable channel.

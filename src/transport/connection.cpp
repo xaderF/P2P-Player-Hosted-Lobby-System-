@@ -82,7 +82,14 @@ void Connection::on_packet(const wire::PacketHeader& header, std::span<const std
     ++stats_.packets_received;
     last_heard_ = now;
     received_.record(header.seq);
-    ack_pending_ = true;
+
+    // Only some packets ask for a prompt ack. Unreliable data gets its
+    // acks piggybacked on whatever we send next, and Ack packets are never
+    // answered (otherwise two idle peers would ack each other's acks forever).
+    const bool wants_ack = header.has(wire::flag::kReliable) ||
+                           header.type == std::to_underlying(ControlType::Hello) ||
+                           header.type == std::to_underlying(ControlType::KeepAlive);
+    ack_pending_ = ack_pending_ || wants_ack;
 
     if (header.has(wire::flag::kHasAck)) {
         process_acks(header, now);
@@ -145,10 +152,13 @@ void Connection::update(platform::TimePoint now) {
                 return;
             }
             send_due_reliables(now);
-            // Any packet above already carried our acks. If none went out,
-            // acknowledge explicitly, or send a heartbeat if we've been quiet.
-            if (ack_pending_ || !last_sent_ || now - *last_sent_ >= config_.heartbeat_interval) {
+            // Any packet sent above already carried our acks. Otherwise send
+            // a heartbeat if we've been quiet (it carries acks too), or a
+            // pure Ack if the peer is waiting for one.
+            if (!last_sent_ || now - *last_sent_ >= config_.heartbeat_interval) {
                 send_control(ControlType::KeepAlive, now);
+            } else if (ack_pending_) {
+                send_control(ControlType::Ack, now);
             }
             return;
     }
@@ -216,7 +226,12 @@ void Connection::process_acks(const wire::PacketHeader& header, platform::TimePo
             continue;
         }
         sent.acked = true;
-        rtt_.add_sample(now - sent.sent_at);
+        // Sample RTT only from the newest acked packet. Older ones in the
+        // bitfield may have waited for a later packet to carry their ack,
+        // which would inflate the estimate.
+        if (i == 0) {
+            rtt_.add_sample(now - sent.sent_at);
+        }
         if (sent.message_id) {
             mark_reliable_acked(*sent.message_id);
         }

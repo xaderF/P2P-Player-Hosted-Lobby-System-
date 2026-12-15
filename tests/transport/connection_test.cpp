@@ -265,6 +265,43 @@ TEST_F(ConnectionTest, DuplicatedUnreliablePacketIsDeliveredOnce) {
 
 // --- liveness -------------------------------------------------------------------
 
+TEST_F(ConnectionTest, AcksAreNeverAckedBack) {
+    connect();
+    a->update(now);
+    flush(a_out, *b);
+    b->update(now);
+    flush(b_out, *a);
+
+    // Both sides are idle: nothing should bounce back and forth.
+    for (int i = 0; i < 10; ++i) {
+        now += 10ms;
+        a->update(now);
+        b->update(now);
+        flush(a_out, *b);
+        flush(b_out, *a);
+    }
+    EXPECT_LE(a->stats().packets_sent + b->stats().packets_sent, 6U);
+}
+
+TEST_F(ConnectionTest, HeartbeatIsAnsweredWithAck) {
+    connect();
+    now += 500ms;
+    b->send_unreliable(kChat, {}, now);  // B was recently active: no heartbeat due
+    b_out.clear();
+
+    now += 500ms;
+    a->update(now);
+    ASSERT_EQ(count_type(a_out, kKeepAlive), 1U);
+    const auto heartbeat_seq = a_out.back().header.seq;
+    flush(a_out, *b);
+    b->update(now);
+
+    ASSERT_EQ(b_out.size(), 1U);
+    EXPECT_EQ(b_out[0].header.type, std::to_underlying(ControlType::Ack));
+    EXPECT_TRUE(b_out[0].header.has(wire::flag::kHasAck));
+    EXPECT_EQ(b_out[0].header.ack, heartbeat_seq);
+}
+
 TEST_F(ConnectionTest, IdleConnectionSendsHeartbeat) {
     connect();
     a->update(now);
@@ -301,9 +338,12 @@ TEST_F(ConnectionTest, CloseNotifiesPeer) {
 }
 
 TEST_F(ConnectionTest, MeasuresRoundTripTime) {
-    connect();
-    for (int i = 0; i < 20; ++i) {
-        a->send_unreliable(kChat, {}, now);
+    connect();  // the instant handshake contributes a 0 ms sample; it decays away
+    for (int i = 0; i < 60; ++i) {
+        // Reliable messages ask for an immediate ack, so each round trip
+        // produces one clean sample.
+        a->queue_reliable(kChat, {});
+        a->update(now);
         now += 30ms;  // one way
         flush(a_out, *b);
         b->update(now);

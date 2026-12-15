@@ -19,8 +19,10 @@ enum class Channel : std::uint8_t {
 /// must be >= kFirstUserType so the two can never collide.
 enum class ControlType : std::uint8_t {
     Hello = 0x01,       ///< Connection request; repeated until answered.
-    KeepAlive = 0x02,   ///< Carries acks; also the 1 s heartbeat.
+    KeepAlive = 0x02,   ///< 1 s heartbeat when idle. Asks the peer for an Ack.
     Disconnect = 0x03,  ///< Polite goodbye (sent a few times, unreliably).
+    Ack = 0x04,         ///< Pure acknowledgement. Never acked itself, so two
+                        ///< peers can't end up acking each other's acks forever.
 };
 
 inline constexpr std::uint8_t kFirstUserType = 0x10;
