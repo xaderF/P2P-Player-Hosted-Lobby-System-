@@ -1,0 +1,410 @@
+# Planning
+
+Working document for design decisions, the protocol spec, milestones, and open questions. The README is the public face of the project; this file is the scratchpad.
+
+---
+
+## 1. Language decision: C++20
+
+**Options considered:** C, C++20, Rust, Go.
+
+**Chosen: C++20, using raw POSIX sockets.**
+
+| | C | C++20 | Rust | Go |
+|---|---|---|---|---|
+| Industry fit (game networking) | Good | **Best** | Growing | Weak |
+| Fit for general SWE/systems roles | Good | Good | Good | Good (backend) |
+| Exposure to raw OS APIs (sockets, `fork`, `pipe`, `poll`) | Direct | **Direct**: same syscalls, called from C++ | Via `libc`/`nix` crates | Mostly hidden by the runtime |
+| Time spent on non-networking plumbing | High: hand-rolled containers, strings, error handling | Low: STL, RAII | Low | Low |
+| Interop with raylib | Native | Native (C library) | Bindings | Bindings |
+
+Reasoning:
+- **C++ still calls the C APIs.** `socket()`, `recvfrom()`, `poll()`, `fork()`, `pipe()`, and `waitpid()` are the same calls from C++. Nothing about the systems knowledge gets hidden. C++ adds RAII so file descriptors close themselves, `std::span`/`std::byte` for safe buffer handling, and real containers.
+- **Pure C costs time without adding signal.** Hand-writing a hash map for the lobby registry or a ring buffer for packet history doesn't say anything new about networking. The interesting code is the protocol, and C++ lets more of the time go there.
+- **Go hides too much.** Goroutines and the runtime's netpoller abstract away the event loop, and the event loop is one of the things this project is meant to show.
+- **Rust** would be a fine choice. It's ruled out only because C++ is the de facto language for game networking and reads well for both audiences.
+
+**Ground rules to keep it "low-level":**
+- No ENet, asio, or Boost.Asio. Plain sockets plus `poll()`.
+- No exceptions on the hot path. Use `std::expected` (C++23, or `tl::expected`) or error codes for I/O results.
+- Wrap file descriptors in a small RAII `Socket`/`Fd` class. Don't hide the syscalls behind deep abstractions.
+- Explicit byte-level serialization with a `BufferWriter`/`BufferReader`. No `memcpy` of structs onto the wire, because of padding and endianness.
+
+### Where `fork`, `pipe`, and signals come in
+
+These fit the project naturally; they aren't shoehorned in:
+1. **`netlab` test harness**: a small C++ program that `fork()`s and `exec()`s one matchmaker and N headless clients, captures each child's stdout/stderr through `pipe()`s, multiplexes them with `poll()` into one prefixed log, and uses `kill()`/`waitpid()` to script failures. For example, `SIGKILL` the host at t=10s to test host-drop handling and migration.
+2. **Self-pipe trick** in the matchmaker: a `SIGINT`/`SIGTERM` handler writes one byte to a pipe that `poll()` is watching, so shutdown is clean and nothing unsafe runs inside the handler.
+3. **Non-blocking I/O and `poll()`**: a single-threaded event loop drives both executables, with no thread per connection.
+
+---
+
+## 2. Architecture
+
+### 2.1 Layers
+
+The code is split into layers. Each layer depends only on the layers below it.
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ Apps       matchmaker        peer_client          netlab     │
+├──────────────────────────────────────────────────────────────┤
+│ Game       LobbyModel · Simulation · Interpolator            │  ← peer_client only
+├──────────────────────────────────────────────────────────────┤
+│ Protocol   message structs + encode/decode                   │
+├──────────────────────────────────────────────────────────────┤
+│ Transport  Endpoint · Connection · reliability · NetSim      │
+├──────────────────────────────────────────────────────────────┤
+│ Wire       BufferWriter/Reader · PacketHeader · seq math     │
+├──────────────────────────────────────────────────────────────┤
+│ Platform   Fd · UdpSocket · Address · Poller · SignalPipe ·  │
+│            Clock                                             │
+└──────────────────────────────────────────────────────────────┘
+```
+
+**Rules**
+- **Only Platform makes system calls.** Everything above it can be tested without real sockets.
+- **Transport doesn't know what messages mean.** It moves byte payloads on a channel (`Reliable` or `Unreliable`) and handles acks, resends, RTT, heartbeats, and timeouts.
+- **Simulation is pure.** It has the form `WorldState step(const WorldState&, const Inputs&, float dt)`, with no I/O and no clock, so it's deterministic and easy to unit-test.
+- **The UI never touches the network.** It reads models and emits `UiAction`s. In `--headless` mode, scripted or stdin-driven actions replace the UI, which is how tests and `netlab` drive the client.
+- **Time is injected.** Use `Clock` everywhere (with `FakeClock` in tests). Timeouts, resends, and NetSim delays can then be tested without sleeping.
+
+### 2.2 Parts
+
+#### Platform (`src/platform/`)
+| Type | Responsibility |
+|---|---|
+| `Fd` | Move-only RAII owner of a file descriptor. Calls `close()` in its destructor. |
+| `UdpSocket` | `bind`, non-blocking mode, `send_to`/`recv_from`. Returns `std::expected<size_t, Errno>`. |
+| `Address` | IPv4 `sockaddr_in` wrapper: parse, `to_string`, equality, and hash (used as a map key). |
+| `Poller` | Thin wrapper over `poll()`: register fds, wait with a timeout, report which fds are ready. |
+| `SignalPipe` | Self-pipe trick: a `SIGINT`/`SIGTERM` handler writes one byte, and the read end sits in the `Poller`. |
+| `Clock` / `FakeClock` | Monotonic time in microseconds. Tests can step it forward by hand. |
+
+#### Wire (`src/wire/`)
+| Type | Responsibility |
+|---|---|
+| `BufferWriter` / `BufferReader` | Bounds-checked big-endian `u8`/`u16`/`u32`/`i16`, length-prefixed strings, and quantized floats. A read past the end returns an error and never reads out of bounds. |
+| `PacketHeader` | Encodes and decodes the 12-byte header from §3. |
+| `seq.hpp` | `seq_greater_than()` and `seq_diff()` with wraparound (RFC 1982). |
+
+#### Transport (`src/transport/`)
+| Type | Responsibility |
+|---|---|
+| `Connection` | All per-peer state: outgoing seq, incoming `ack`/`ack_bits` window, a ring buffer of sent packets (for RTT and for tracking which reliable messages each packet carried), the reliable send queue, receive-side dedupe and ordering, the RTT estimator, `last_heard`, and a state (`Connecting → Connected → Closed/TimedOut`). |
+| `Endpoint` | Owns one `UdpSocket` and a `map<Address, Connection>`. API: `send(addr, channel, bytes)`, `send_raw(addr, bytes)` for connectionless traffic (matchmaker and `PUNCH`), `receive_all()`, `update(now)`. It produces `Event`s: `Connected`, `Message{from, channel, bytes}`, and `Disconnected{reason}`. |
+| `NetSim` | Sits between `Endpoint` and `UdpSocket`. Drops, delays, jitters, duplicates, and reorders packets according to a config. Everything above it is unaware of it. |
+
+Channels:
+- **Reliable:** ordered, delivered exactly once. Each payload starts with a 2-byte message ID used for dedupe and ordering. A resent message goes out in a new packet with a new seq.
+- **Unreliable:** sequenced. Anything older than the newest payload already seen is dropped.
+
+For the MVP, each packet carries one message. Packing several messages into one packet is a later optimization.
+
+#### Protocol (`src/protocol/`)
+| Type | Responsibility |
+|---|---|
+| `MessageType` | `u8` enum covering every message in §3 |
+| Message structs | One plain struct per message: `ChatMsg`, `Snapshot`, `JoinLobby`, and so on |
+| `codec` | `encode(const T&, BufferWriter&)` and `decode(BufferReader&) → std::expected<AnyMessage, DecodeError>`, where `AnyMessage` is a `std::variant` |
+
+The matchmaker and the client share this layer, which makes it the fuzzing target.
+
+#### Matchmaker app (`src/matchmaker/`)
+| Type | Responsibility |
+|---|---|
+| `LobbyRegistry` | Maps `lobby_id` to `Lobby{name, host_public, host_private, max, count, locked, password_hash, last_heartbeat}`. Supports search, pagination, and an expiry sweep. |
+| `Introducer` | Handles `JOIN_LOBBY`: checks the password and capacity, then sends `INTRODUCE` to both peers. |
+| `Relay` | Holds address-to-address relay pairs and forwards `RELAY` packets, with a per-pair bandwidth cap. |
+| `RateLimiter` | A token bucket for each source IP |
+| `main` | A single-threaded `poll` loop over the socket and the `SignalPipe` |
+
+Matchmaker traffic is connectionless request/response. The client retries on timeout, so the matchmaker never keeps per-client `Connection` state.
+
+#### Peer client app (`src/client/`)
+| Type | Responsibility |
+|---|---|
+| `App` | The top-level state machine (§2.3) and the main loop (§2.4) |
+| `MatchmakerClient` | `CREATE`/`LIST`/`JOIN`/`MM_HEARTBEAT` with retries and timeouts |
+| `Puncher` | Takes candidate addresses (public and private), sends `PUNCH` until one gets through or it times out, and returns either `Direct(addr)` or `NeedRelay` |
+| `HostSession` | The authority. It owns the true `LobbyModel` and `WorldState`, validates every incoming command, runs the 20 Hz tick, and broadcasts `SNAPSHOT` and `LOBBY_STATE`. |
+| `ClientSession` | Sends `INPUT` and commands, and applies `LOBBY_STATE` and snapshots to its local mirror |
+| `LobbyModel` | Roster (id, name, color, ready), `host_id`, chat log, privacy, and phase (`Waiting` or `Playing`) |
+| `Simulation` | The pure step function: moves squares and clamps them to the room's bounds |
+| `Interpolator` | Buffers snapshots and samples positions at `now − 100 ms` |
+| `ui/` | raylib screens: `BrowserScreen`, `CreateLobbyScreen`, `ConnectingScreen`, `RoomScreen`. Each draws from the models and returns `UiAction`s. |
+
+#### netlab (`src/netlab/`)
+| Type | Responsibility |
+|---|---|
+| `Process` | `fork`/`exec` plus `pipe` for stdout and stderr, `kill`, and `waitpid` |
+| `Scenario` | A scripted timeline (spawn, wait, kill, check that a log line matches) |
+| `main` | Runs a named scenario, multiplexes child output with `poll`, prints logs prefixed with each process's name, and exits nonzero on failure |
+
+### 2.3 Client state machine
+
+```
+Browser
+  ├─ host ─► Creating ──LOBBY_CREATED──► Room (as host)
+  │
+  └─ join ─► Joining ──INTRODUCE──► Punching ──direct ok / relay──► Connecting ──CONNECT_ACK──► Room (as client)
+
+Any state ──error / timeout / kicked / host lost / leave──► Browser (with a message)
+```
+
+On the host side, each new `INTRODUCE` starts a `Puncher` for that joiner while the room keeps running. A successful `CONNECT_REQ` adds the joiner to the roster and broadcasts `LOBBY_STATE`.
+
+### 2.4 Main loop (same shape in both apps)
+
+```
+loop:
+  timeout = min(next_net_tick, next_frame) - now      # 0 when raylib owns frame pacing
+  poller.wait(timeout)                                # socket + signal pipe
+  if signal_pipe ready: begin graceful shutdown
+  endpoint.receive_all()  → session.on_event(e)       # messages, connects, disconnects
+  endpoint.update(now)                                # resends, heartbeats, timeouts
+  while accumulator >= 1/60 s: session.fixed_update() # host: Simulation::step
+  if net tick due (20 Hz):
+      host   → broadcast SNAPSHOT
+      client → send INPUT
+  actions = ui.draw(models)  → session.handle(actions)
+```
+
+### 2.5 Data flow: from a key press to every screen
+
+```
+[client] key ─► UiAction ─► ClientSession: INPUT (unreliable) ─► Endpoint ─► NetSim ─► socket
+                                                                                         │ NAT
+[host]   socket ─► Endpoint ─► HostSession: store latest input for that player ◄──────────┘
+         tick ─► Simulation::step ─► SNAPSHOT broadcast to every peer
+[client] SNAPSHOT ─► Interpolator buffer ─► RoomScreen draws positions 100 ms behind
+```
+
+### 2.6 Repo layout
+
+```
+.
+├── CMakeLists.txt
+├── src/
+│   ├── platform/    fd, udp_socket, address, poller, signal_pipe, clock
+│   ├── wire/        buffer, header, seq
+│   ├── transport/   connection, endpoint, net_sim, rtt
+│   ├── protocol/    messages, codec
+│   ├── matchmaker/  main, lobby_registry, introducer, relay, rate_limiter
+│   ├── client/      main, app, matchmaker_client, puncher, host_session,
+│   │                client_session, lobby_model, simulation, interpolator, ui/
+│   └── netlab/      main, process, scenario
+├── tests/           one test file per module, plus fuzz/
+├── docs/            diagrams, GIFs, write-ups
+├── README.md
+└── PLANNING.md
+```
+
+CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, and `p2p_protocol`. The executables `matchmaker`, `peer_client`, and `netlab` link against them. Library code never includes raylib.
+
+---
+
+## 3. Protocol spec (draft)
+
+### Header (12 bytes, network byte order)
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 2 | magic | `0x50 0x32` ("P2"). Drop anything that doesn't match. |
+| 2 | 1 | type | See message table |
+| 3 | 1 | flags | bit0 = reliable, bit1 = relayed, bits 2–7 reserved |
+| 4 | 2 | seq | Per-connection, wraps around. Compare with `seq_greater_than()` (RFC 1982 serial-number arithmetic). |
+| 6 | 2 | ack | Most recent seq received from the remote side |
+| 8 | 4 | ack_bits | Bit *n* set means `ack - 1 - n` was also received |
+| 12 | … | payload | Max total packet size of ~1200 B to stay under typical MTU |
+
+> Note: the original outline had only `seq` and `ack_bitfield`. A bitfield needs an `ack` base sequence to be relative to, so that field was added.
+
+Later: add a 4-byte **connection salt**, exchanged at join, so a spoofed source address can't inject `KICK`/`LEAVE` packets. It's cheap and worth discussing in interviews.
+
+### Reliability
+- Every packet carries acks for free (piggybacking).
+- Reliable payloads start with a 2-byte message ID (see the Transport layer in §2.2).
+- Reliable messages sit in a send queue until acked. Resend after `RTT * 1.5` (minimum 100 ms), up to N tries, and treat the connection as dead after that.
+- The receiver dedupes reliable messages by message ID and delivers them in order for the lobby channel.
+- Movement inputs and snapshots are unreliable but sequenced: drop anything older than the newest seen.
+- RTT is an exponentially smoothed average of ack round-trips. Show it in the UI.
+
+### Matchmaker messages (client ↔ matchmaker)
+| Type | Direction | Payload |
+|---|---|---|
+| `CREATE_LOBBY` | host → mm | name, max_players, has_password, password_hash |
+| `LOBBY_CREATED` | mm → host | lobby_id |
+| `LIST_LOBBIES` | client → mm | optional search string, page |
+| `LOBBY_LIST` | mm → client | [lobby_id, name, players/max, locked] |
+| `JOIN_LOBBY` | client → mm | lobby_id, password_hash |
+| `INTRODUCE` | mm → host and client | other peer's public IP:port, plus private IP:port for the same-LAN case |
+| `MM_HEARTBEAT` | host → mm | lobby_id, player_count (keeps the lobby listed and the NAT mapping alive) |
+| `RELAY` | either ↔ mm | wrapped peer packet (fallback path) |
+| `ERROR` | mm → any | code (lobby full, bad password, not found) |
+
+### Peer messages (client ↔ host)
+| Type | Channel | Payload |
+|---|---|---|
+| `PUNCH` | unreliable | nonce (spammed from both sides until one is received) |
+| `CONNECT_REQ` / `CONNECT_ACK` | reliable | name, salt / assigned player_id, color |
+| `INPUT` | unreliable, sequenced | input_flags (u8: up/down/left/right), client_tick |
+| `SNAPSHOT` | unreliable, sequenced | host_tick, [player_id, x, y] (quantized to i16) |
+| `LOBBY_STATE` | reliable | full roster: ids, names, ready flags, host id, privacy |
+| `CHAT` | reliable | player_id, text (≤ 200 B) |
+| `SET_READY` | reliable | bool |
+| `KICK` | reliable | target player_id (host only, validated) |
+| `LEAVE` | reliable | reason |
+| `PING` / `PONG` | unreliable | timestamp |
+| `HOST_MIGRATE` | reliable | new_host_id, new host's address (stretch) |
+
+### NAT traversal flow
+1. The host sends `CREATE_LOBBY` from its game socket. The matchmaker records the source address as seen by `recvfrom`, which is the host's public IP:port.
+2. The client sends `JOIN_LOBBY` from its game socket, and the matchmaker records its public address the same way.
+3. The matchmaker sends `INTRODUCE` to both sides at the same time.
+4. Both peers send `PUNCH` to each other's public (and private) addresses every 50 ms for up to 3 s.
+5. The first `PUNCH` received means the path works. Continue with `CONNECT_REQ`.
+6. On timeout, both sides switch to `RELAY` through the matchmaker. The UI shows a "relayed" badge.
+
+**Known risk:** many mobile hotspots and carrier-grade NATs are *symmetric*, so the port the matchmaker sees won't be the port the peer has to target, and hole punching will fail. That's why the relay fallback is in the MVP and not a stretch goal. For the demo, check that at least one cross-network pair punches directly (home Wi-Fi ↔ a friend's home Wi-Fi is the most reliable), and record the hotspot case as a relay demo.
+
+---
+
+## 4. Implementation phases
+
+The phases go bottom-up through the layers in §2.1. Each phase ends with something runnable and a concrete "done when" check. Phase 3 is the first end-to-end slice; after that, each phase widens it.
+
+| Phase | Focus | Rough time |
+|---|---|---|
+| 0 | Project skeleton | 1–2 days |
+| 1 | Platform + wire format | 3–4 days |
+| 2 | Transport and reliability | 1 week |
+| 3 | First slice: headless chat by IP | 2–3 days |
+| 4 | Matchmaker and lobbies | 3–4 days |
+| 5 | NAT traversal and relay | 4–5 days |
+| 6 | Simulation and state sync | 1 week |
+| 7 | Lobby features and full UI | 4–5 days |
+| 8 | Resilience and netlab | 4–5 days |
+| 9 | Ship it: demo and docs | 2–3 days |
+| 10 | Stretch goals | open-ended |
+
+### Phase 0: Skeleton
+- [ ] CMake project with the four libraries and three executables (all stubs)
+- [ ] GoogleTest through `FetchContent`, with one passing test
+- [ ] GitHub Actions: build and test on Ubuntu and macOS
+- [ ] Warnings as errors; ASan/UBSan in debug builds; `.clang-format`; `.clang-tidy`
+
+**Done when:** CI passes on an empty project.
+
+### Phase 1: Platform + wire format
+- [ ] `Fd`, `UdpSocket`, `Address`, `Poller`, `Clock`/`FakeClock`
+- [ ] `BufferWriter`/`BufferReader`, `PacketHeader`, `seq.hpp`
+- [ ] Unit tests: serializer round-trips, reads past the end of a buffer, seq wraparound at 65535→0
+- [ ] A throwaway `udp_echo` dev tool
+
+**Done when:** two terminals exchange header-framed packets over 127.0.0.1, and every wire test passes.
+
+### Phase 2: Transport and reliability
+- [ ] `Connection`: seq/ack/ack_bits bookkeeping and the sent-packet ring buffer
+- [ ] Reliable send queue with RTT-based resend; receive-side dedupe and ordering
+- [ ] RTT estimator, heartbeat (`PING`/`PONG` every 1 s), and a 5 s timeout
+- [ ] `Endpoint` event API
+- [ ] `NetSim` (loss, delay, jitter, duplication, reordering)
+
+**Done when:** a test sends 1,000 reliable messages through `NetSim` at 30% loss with reordering, and every one arrives exactly once and in order. A timeout test with `FakeClock` passes.
+
+### Phase 3: First slice, headless chat by direct IP
+- [ ] Protocol codec for `CONNECT_REQ`/`CONNECT_ACK`, `CHAT`, `LEAVE`, `PING`/`PONG`
+- [ ] `peer_client --headless --host --port N` and `peer_client --headless --connect IP:PORT`
+- [ ] Lines typed on stdin become chat messages; incoming chat goes to stdout
+- [ ] `--simulate-loss` / `--simulate-lag` flags connected to `NetSim`
+
+**Done when:** two terminals chat with `--simulate-loss 20`, and killing one makes the other report a timeout within 5 s.
+
+### Phase 4: Matchmaker and lobbies
+- [ ] `LobbyRegistry` with search, pagination, and expiry
+- [ ] `CREATE`/`LIST`/`JOIN`/`MM_HEARTBEAT` handling, with password check and capacity limit
+- [ ] `RateLimiter`, and `SignalPipe` for a clean shutdown
+- [ ] Client-side `MatchmakerClient` with retries; headless commands `/list`, `/create`, `/join`
+
+**Done when:** on localhost, a headless host creates a lobby, a second client lists it and joins, and both receive `INTRODUCE` and then chat.
+
+### Phase 5: NAT traversal and relay
+- [ ] `Puncher` that tries both public and private candidate addresses
+- [ ] `Relay` in the matchmaker; the client falls back to it automatically and shows a "relayed" state
+- [ ] A `--no-punch` flag to force the relay for testing
+- [ ] Deploy the matchmaker to a VPS with UDP support
+
+**Done when:** two machines on different networks chat with no port forwarding, the hotspot case either punches through or falls back to the relay, and the result is logged in `docs/`.
+
+### Phase 6: Simulation and state sync
+- [ ] `LobbyModel`, `Simulation::step` (with unit tests), `HostSession` tick loop, `ClientSession` input sending
+- [ ] `SNAPSHOT` encoding (quantized `i16` positions) and the `Interpolator`
+- [ ] raylib `RoomScreen`: draws the squares and handles arrow-key input
+
+**Done when:** four local clients move smoothly with `--simulate-lag 120 --simulate-loss 10`.
+
+### Phase 7: Lobby features and full UI
+- [ ] `BrowserScreen` with search, and `CreateLobbyScreen` with name, max players, and password
+- [ ] Room UI: chat panel, ready toggle, and host-only controls (kick, privacy toggle, start/reset)
+- [ ] Host-side validation: ignore commands from non-hosts and impossible inputs
+- [ ] Error and kick messages shown when a player returns to the browser
+
+**Done when:** the whole flow (browse → join → ready → play → kick) works through the UI alone, with no command-line flags beyond the matchmaker address.
+
+### Phase 8: Resilience and netlab
+- [ ] When the host is lost, clients return to the browser and the host's lobby leaves the matchmaker list
+- [ ] `netlab` with the `Process` and `Scenario` types; scenarios `4-players`, `lossy-join`, `kill-host`, `kick`
+- [ ] `netlab` scenarios run in CI
+- [ ] libFuzzer target on the protocol decoder
+
+**Done when:** every scenario passes in CI, and the fuzzer runs for 10 minutes without a crash.
+
+### Phase 9: Ship it
+- [ ] Record a side-by-side GIF across two networks
+- [ ] README: final diagrams, a "How NAT traversal works here" section, the threat model, and lessons learned
+- [ ] Remove the under-construction banner and tick the scope checklists
+
+**Done when:** a stranger can clone the repo, build it, and run a demo using only the README.
+
+### Phase 10: Stretch
+- [ ] Host migration: the lowest remaining `player_id` becomes host, re-registers with the matchmaker, and the other peers punch through to it
+- [ ] Client-side prediction and reconciliation
+- [ ] Winsock2 port
+- [ ] Debug overlay: RTT, loss %, and bytes/sec in each direction
+
+---
+
+## 5. Testing strategy
+- **Unit tests:** serializer round-trips, seq wraparound, ack bitfield math, reliable queue behavior under reordered and dropped acks, lobby registry expiry.
+- **Fuzzing (cheap win):** a libFuzzer target on the packet decoder. Malformed packets must never crash the process.
+- **Integration:** `netlab` scenarios run in CI on loopback with the simulator enabled.
+- **Manual:** cross-network checks (home ↔ friend, home ↔ hotspot), with results written up in `docs/`.
+
+---
+
+## 6. Security and threat model (brief, for the README)
+- No encryption. Chat travels in plaintext. Acceptable for a demo, and documented.
+- Passwords are hashed client-side before they're sent. This isn't real security without TLS/DTLS, and the README should say so.
+- Connection salt to prevent trivial spoofing (see the protocol section).
+- Rate-limit `LIST_LOBBIES`/`CREATE_LOBBY` per source IP on the matchmaker.
+- The decoder validates every length field. Fuzz testing backs this up.
+
+---
+
+## 7. Open questions
+- [ ] VPS for the matchmaker: which free or cheap provider supports inbound UDP? (Fly.io does. Render's free tier is HTTP-only, so it's probably out.)
+- [ ] Should the matchmaker also speak a tiny HTTP endpoint (`/lobbies`) for a web status page? It would be good for the demo, but it's extra scope.
+- [ ] Is `std::expected` available on the target compilers (Apple Clang version)? If not, vendor `tl::expected`.
+- [ ] Password handling: is hashing with a lobby-specific salt enough for the demo?
+
+---
+
+## 8. Decision log
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-14 | C++20 + raw POSIX sockets, no networking library | See §1 |
+| 2026-12-14 | Relay fallback is part of the MVP | Symmetric NAT on hotspots would otherwise break the demo |
+| 2026-12-14 | Added an `ack` field to the header | A bitfield needs a base sequence number |
+| 2026-12-14 | Layered architecture; pure `Simulation`; injected `Clock` | Lets most of the code be tested without sockets or sleeps |
+| 2026-12-14 | Matchmaker traffic is connectionless, and clients retry | Keeps the matchmaker stateless per client |
+| 2026-12-14 | raylib for the UI | A C API with minimal setup; Dear ImGui could be added later for debug panels |

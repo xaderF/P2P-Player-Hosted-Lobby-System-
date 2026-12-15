@@ -1,2 +1,130 @@
-# P2P-Player-Hosted-Lobby-System-
-temp
+# P2P Player-Hosted Lobby System
+
+> 🚧 **Under construction.** This README describes the planned scope. Nothing below is working yet, and checkboxes will be ticked as features are built. Progress and design notes live in [`PLANNING.md`](PLANNING.md).
+
+A from-scratch peer-to-peer multiplayer lobby system written in **C++20 on raw BSD sockets**. No game engine, no networking library: just UDP, a small binary protocol, and a lightweight matchmaking server that helps two players on different home networks find each other and connect directly.
+
+The "game" is deliberately tiny: up to 4 colored squares moving around a shared 2D room, with chat, ready-up, and host controls. The point is the networking underneath it.
+
+---
+
+## Why this project
+
+Most multiplayer tutorials stop at `localhost`. This one covers the parts that make real networked software difficult:
+
+| Problem | What this project does about it |
+|---|---|
+| Two players behind home routers can't reach each other | UDP hole punching through a signaling server, with a relay fallback |
+| UDP drops, duplicates, and reorders packets | A custom reliability layer with sequence numbers and ack bitfields |
+| Who decides what's true? | Host-authoritative simulation: clients send inputs, the host sends snapshots |
+| Players vanish without saying goodbye | Heartbeats, timeouts, clean removal, and (stretch) host migration |
+| "Works on my machine" | A network simulator flag that injects packet loss and latency |
+
+These are general backend and systems skills (sockets, non-blocking I/O, event loops, serialization, process management, failure handling) as much as game-dev skills.
+
+---
+
+## Planned architecture
+
+```
+            ┌──────────────────────────────────┐
+            │   Matchmaker (signaling server)  │
+            │   • lobby registry (in-memory)   │
+            │   • sees each peer's public      │
+            │     IP:port (STUN-style)         │
+            │   • relay fallback               │
+            └──────────────────────────────────┘
+               ▲  (1) register lobby   ▲  (2) list / join lobby
+               │                       │
+   ┌───────────┴──────────┐   (3)  ┌───┴──────────────────┐
+   │  Host peer           │◄══════►│  Client peer         │
+   │  • authoritative     │  UDP   │  • sends inputs      │
+   │    lobby + world     │  hole  │  • interpolates      │
+   │  • 20 Hz snapshots   │  punch │    snapshots         │
+   │  • heartbeats, kick  │        │  • heartbeats        │
+   └──────────────────────┘        └──────────────────────┘
+```
+
+Two executables:
+
+- **`matchmaker`**: a small UDP server (deployable to a free-tier VPS) that keeps the list of open lobbies and introduces peers to each other.
+- **`peer_client`**: the player app. It can host or join a lobby and renders the room with [raylib](https://www.raylib.com/).
+
+---
+
+## Scope
+
+### MVP
+- [ ] **Binary protocol**: fixed packet header, explicit serialization (no JSON on the wire)
+- [ ] **Reliable-over-UDP**: reliable channel for lobby events (join, leave, chat, kick, ready), unreliable sequenced channel for movement
+- [ ] **Lobby browser**: host a named lobby (public or password-protected), list and search open lobbies
+- [ ] **NAT traversal**: UDP hole punching between two different home networks, with relay through the matchmaker when punching fails (symmetric NAT)
+- [ ] **Host authority**: fixed 20 Hz tick, input → simulate → snapshot, host validates actions
+- [ ] **Lobby controls**: ready-up, chat, kick, toggle privacy, start/reset session
+- [ ] **Resilience**: 1 s heartbeat, 5 s timeout, clean disconnects, clients return to the browser if the host drops
+- [ ] **Network simulator**: `--simulate-loss 10 --simulate-lag 120` to show the protocol holds up on bad Wi-Fi
+
+### Stretch
+- [ ] **Host migration**: promote a remaining peer to host when the original host drops
+- [ ] Client-side prediction and reconciliation
+- [ ] Windows support (Winsock2)
+- [ ] Bandwidth/RTT overlay in the client
+
+### Out of scope
+- Real gameplay, accounts, persistence, anti-cheat, encryption (the threat model is noted in `PLANNING.md`)
+
+---
+
+## Packet layout (draft)
+
+```
+ 0               1               2               3
+ 0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7
+├───────────────────────────────┼───────────────┼───────────────┤
+│        magic (0x50 0x32)      │  packet type  │   flags       │
+├───────────────────────────────┼───────────────────────────────┤
+│         sequence num          │      ack (latest seq seen)    │
+├───────────────────────────────┴───────────────────────────────┤
+│              ack bitfield (previous 32 seqs)                  │
+├───────────────────────────────────────────────────────────────┤
+│                     payload (variable) ...                    │
+└───────────────────────────────────────────────────────────────┘
+  12-byte header · all multi-byte fields big-endian (network order)
+```
+
+---
+
+## Tech stack
+
+| Layer | Choice |
+|---|---|
+| Language | C++20 |
+| Networking | POSIX/BSD sockets (`socket`, `sendto`, `recvfrom`, `poll`), no networking library |
+| UI | raylib |
+| Build | CMake |
+| Tests | GoogleTest, plus a `fork()`-based local harness that spawns the matchmaker and N clients as child processes |
+| Platforms | macOS and Linux first, Windows as a stretch goal |
+
+---
+
+## Building and running
+
+🚧 Not available yet. The commands will look roughly like this:
+
+```bash
+cmake -S . -B build && cmake --build build
+./build/matchmaker --port 7777
+./build/peer_client --matchmaker <host>:7777 --name alice
+```
+
+---
+
+## Demo
+
+🚧 Planned: a side-by-side GIF of two clients connecting across separate networks (home Wi-Fi and a phone hotspot).
+
+---
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE).
