@@ -1,0 +1,317 @@
+// Connection in isolation: two connections wired back to back, with the
+// test deciding which packets get delivered, dropped, or reordered.
+
+#include "transport/connection.hpp"
+
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "support/memory_network.hpp"
+#include "wire/buffer.hpp"
+
+namespace p2p::transport {
+namespace {
+
+using namespace std::chrono_literals;
+using platform::Address;
+using platform::TimePoint;
+
+constexpr std::uint8_t kChat = kFirstUserType;
+
+struct Packet {
+    wire::PacketHeader header;
+    std::vector<std::byte> body;
+};
+
+Packet decode(std::span<const std::byte> raw) {
+    wire::BufferReader r{raw};
+    const auto header = wire::read_header(r);
+    EXPECT_TRUE(header.has_value());
+    const auto body = r.read_remaining();
+    return Packet{*header, {body.begin(), body.end()}};
+}
+
+class ConnectionTest : public ::testing::Test {
+protected:
+    ConnectionTest() { reset(ConnectionState::Connecting); }
+
+    void reset(ConnectionState a_initial, ConnectionConfig config = {}) {
+        a_out.clear();
+        b_out.clear();
+        a = std::make_unique<Connection>(
+            Address::loopback(2), a_initial, config,
+            [this](std::span<const std::byte> p) { a_out.push_back(decode(p)); }, now);
+        b = std::make_unique<Connection>(
+            Address::loopback(1), ConnectionState::Connected, config,
+            [this](std::span<const std::byte> p) { b_out.push_back(decode(p)); }, now);
+    }
+
+    /// Delivers (and clears) everything `from` has sent to `to`.
+    std::vector<Delivery> flush(std::vector<Packet>& from, Connection& to) {
+        std::vector<Delivery> delivered;
+        for (const auto& p : from) {
+            to.on_packet(p.header, p.body, now, delivered);
+        }
+        from.clear();
+        return delivered;
+    }
+
+    /// Completes the handshake: A says Hello, B answers.
+    void connect() {
+        a->update(now);
+        flush(a_out, *b);
+        b->update(now);
+        flush(b_out, *a);
+        ASSERT_EQ(a->state(), ConnectionState::Connected);
+    }
+
+    static std::size_t count_type(const std::vector<Packet>& packets, std::uint8_t type) {
+        return static_cast<std::size_t>(std::ranges::count_if(
+            packets, [type](const Packet& p) { return p.header.type == type; }));
+    }
+
+    TimePoint now{};
+    std::vector<Packet> a_out;
+    std::vector<Packet> b_out;
+    std::unique_ptr<Connection> a;
+    std::unique_ptr<Connection> b;
+};
+
+constexpr auto kHello = std::to_underlying(ControlType::Hello);
+constexpr auto kKeepAlive = std::to_underlying(ControlType::KeepAlive);
+constexpr auto kDisconnect = std::to_underlying(ControlType::Disconnect);
+
+// --- handshake ---------------------------------------------------------------
+
+TEST_F(ConnectionTest, HelloRepeatsUntilAnswered) {
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kHello), 1U);
+    now += 50ms;
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kHello), 1U) << "not yet time to repeat";
+    now += 50ms;
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kHello), 2U);
+}
+
+TEST_F(ConnectionTest, AnyReplyCompletesHandshake) {
+    connect();
+    EXPECT_EQ(b->state(), ConnectionState::Connected);
+}
+
+TEST_F(ConnectionTest, ConnectTimesOutWhenNobodyAnswers) {
+    for (int i = 0; i < 49; ++i) {
+        now += 100ms;
+        a->update(now);
+    }
+    EXPECT_EQ(a->state(), ConnectionState::Connecting);
+    now += 100ms;
+    a->update(now);
+    EXPECT_EQ(a->state(), ConnectionState::Closed);
+    EXPECT_EQ(a->close_reason(), CloseReason::ConnectTimeout);
+}
+
+TEST_F(ConnectionTest, UnreliableIsRefusedWhileConnecting) {
+    EXPECT_FALSE(a->send_unreliable(kChat, test::bytes({1}), now));
+}
+
+TEST_F(ConnectionTest, ReliableQueuedWhileConnectingIsSentAfterwards) {
+    ASSERT_TRUE(a->queue_reliable(kChat, test::bytes_of("early")));
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kChat), 0U) << "only Hello while connecting";
+
+    flush(a_out, *b);
+    b->update(now);
+    flush(b_out, *a);  // A is now connected
+    a->update(now);
+    const auto got = flush(a_out, *b);
+    ASSERT_EQ(got.size(), 1U);
+    EXPECT_EQ(test::string_of(got[0].payload), "early");
+}
+
+// --- message validation --------------------------------------------------------
+
+TEST_F(ConnectionTest, RejectsReservedTypesAndOversizePayloads) {
+    connect();
+    EXPECT_FALSE(a->queue_reliable(kHello, {}));
+    EXPECT_FALSE(a->send_unreliable(kFirstUserType - 1, {}, now));
+
+    const std::vector<std::byte> max(kMaxPayloadSize);
+    const std::vector<std::byte> too_big(kMaxPayloadSize + 1);
+    EXPECT_TRUE(a->queue_reliable(kChat, max));
+    EXPECT_TRUE(a->send_unreliable(kChat, max, now));
+    EXPECT_FALSE(a->queue_reliable(kChat, too_big));
+    EXPECT_FALSE(a->send_unreliable(kChat, too_big, now));
+}
+
+TEST_F(ConnectionTest, ReliableQueueHasACap) {
+    ConnectionConfig config;
+    config.max_reliable_queue = 3;
+    reset(ConnectionState::Connecting, config);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(a->queue_reliable(kChat, {}));
+    }
+    EXPECT_FALSE(a->queue_reliable(kChat, {}));
+}
+
+// --- reliable channel -----------------------------------------------------------
+
+TEST_F(ConnectionTest, ReliableMessageIsAckedAndRemoved) {
+    connect();
+    a->queue_reliable(kChat, test::bytes_of("hi"));
+    a->update(now);
+    EXPECT_EQ(a->reliable_pending(), 1U);
+
+    const auto got = flush(a_out, *b);
+    ASSERT_EQ(got.size(), 1U);
+    b->update(now);  // B acks
+    flush(b_out, *a);
+    EXPECT_EQ(a->reliable_pending(), 0U);
+    EXPECT_EQ(a->stats().reliable_acked, 1U);
+}
+
+TEST_F(ConnectionTest, LostReliableMessageIsResent) {
+    connect();
+    a->queue_reliable(kChat, test::bytes_of("retry me"));
+    a->update(now);
+    ASSERT_EQ(count_type(a_out, kChat), 1U);
+    a_out.clear();  // the network eats it
+
+    now += 50ms;
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kChat), 0U) << "too early to resend";
+
+    now += 200ms;
+    a->update(now);
+    ASSERT_EQ(count_type(a_out, kChat), 1U);
+    EXPECT_EQ(a->stats().reliable_resent, 1U);
+
+    const auto got = flush(a_out, *b);
+    ASSERT_EQ(got.size(), 1U);
+    EXPECT_EQ(test::string_of(got[0].payload), "retry me");
+}
+
+TEST_F(ConnectionTest, LostAckCausesResendButNoDuplicateDelivery) {
+    connect();
+    a->queue_reliable(kChat, test::bytes_of("once"));
+    a->update(now);
+    EXPECT_EQ(flush(a_out, *b).size(), 1U);
+    b->update(now);
+    b_out.clear();  // the ack is lost
+
+    now += 500ms;
+    a->update(now);  // resend
+    EXPECT_TRUE(flush(a_out, *b).empty()) << "receiver must drop the duplicate";
+    EXPECT_EQ(b->stats().duplicates_dropped, 1U);
+
+    b->update(now);
+    flush(b_out, *a);
+    EXPECT_EQ(a->reliable_pending(), 0U);
+}
+
+TEST_F(ConnectionTest, ReorderedReliableMessagesArriveInOrder) {
+    connect();
+    for (const auto* text : {"one", "two", "three"}) {
+        a->queue_reliable(kChat, test::bytes_of(text));
+    }
+    a->update(now);
+    std::ranges::reverse(a_out);
+    const auto got = flush(a_out, *b);
+    ASSERT_EQ(got.size(), 3U);
+    EXPECT_EQ(test::string_of(got[0].payload), "one");
+    EXPECT_EQ(test::string_of(got[1].payload), "two");
+    EXPECT_EQ(test::string_of(got[2].payload), "three");
+}
+
+TEST_F(ConnectionTest, InFlightReliableMessagesAreCapped) {
+    connect();
+    for (int i = 0; i < 100; ++i) {
+        a->queue_reliable(kChat, {});
+    }
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kChat), ConnectionConfig{}.max_reliable_in_flight);
+
+    // Acking the first batch opens the window for the next.
+    flush(a_out, *b);
+    b->update(now);
+    flush(b_out, *a);
+    EXPECT_EQ(a->reliable_pending(), 68U);
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kChat), 32U);
+}
+
+// --- unreliable channel ---------------------------------------------------------
+
+TEST_F(ConnectionTest, StaleUnreliablePacketsAreDropped) {
+    connect();
+    a->send_unreliable(kChat, test::bytes({1}), now);
+    a->send_unreliable(kChat, test::bytes({2}), now);
+    std::ranges::reverse(a_out);  // newer one arrives first
+
+    const auto got = flush(a_out, *b);
+    ASSERT_EQ(got.size(), 1U);
+    EXPECT_EQ(got[0].payload, test::bytes({2}));
+    EXPECT_EQ(got[0].channel, Channel::Unreliable);
+    EXPECT_EQ(b->stats().stale_dropped, 1U);
+}
+
+TEST_F(ConnectionTest, DuplicatedUnreliablePacketIsDeliveredOnce) {
+    connect();
+    a->send_unreliable(kChat, test::bytes({7}), now);
+    a_out.push_back(a_out.back());
+    EXPECT_EQ(flush(a_out, *b).size(), 1U);
+}
+
+// --- liveness -------------------------------------------------------------------
+
+TEST_F(ConnectionTest, IdleConnectionSendsHeartbeat) {
+    connect();
+    a->update(now);
+    a_out.clear();
+
+    now += 900ms;
+    a->update(now);
+    EXPECT_TRUE(a_out.empty());
+    now += 100ms;
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kKeepAlive), 1U);
+}
+
+TEST_F(ConnectionTest, SilentPeerTimesOut) {
+    connect();
+    now += 4999ms;
+    a->update(now);
+    EXPECT_EQ(a->state(), ConnectionState::Connected);
+    now += 1ms;
+    a->update(now);
+    EXPECT_EQ(a->state(), ConnectionState::Closed);
+    EXPECT_EQ(a->close_reason(), CloseReason::Timeout);
+}
+
+TEST_F(ConnectionTest, CloseNotifiesPeer) {
+    connect();
+    a->close(now);
+    EXPECT_EQ(a->close_reason(), CloseReason::LocalClosed);
+    EXPECT_GE(count_type(a_out, kDisconnect), 1U);
+
+    flush(a_out, *b);
+    EXPECT_EQ(b->state(), ConnectionState::Closed);
+    EXPECT_EQ(b->close_reason(), CloseReason::RemoteClosed);
+}
+
+TEST_F(ConnectionTest, MeasuresRoundTripTime) {
+    connect();
+    for (int i = 0; i < 20; ++i) {
+        a->send_unreliable(kChat, {}, now);
+        now += 30ms;  // one way
+        flush(a_out, *b);
+        b->update(now);
+        now += 30ms;  // and back
+        flush(b_out, *a);
+    }
+    EXPECT_NEAR(static_cast<double>(a->rtt().count()), 60'000.0, 2'000.0);
+}
+
+}  // namespace
+}  // namespace p2p::transport

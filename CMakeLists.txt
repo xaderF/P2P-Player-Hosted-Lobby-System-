@@ -37,6 +37,7 @@ add_subdirectory(src/protocol)
 add_subdirectory(src/matchmaker)
 add_subdirectory(src/client)
 add_subdirectory(src/netlab)
+add_subdirectory(src/tools/udp_echo)
 
 # ---------------------------------------------------------------------------
 # Tests

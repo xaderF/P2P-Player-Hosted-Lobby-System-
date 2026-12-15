@@ -57,3 +57,8 @@ foreach(app IN ITEMS matchmaker peer_client netlab)
     add_test(NAME cli.${app}.rejects_unknown_flag COMMAND ${app} --bogus)
     set_tests_properties(cli.${app}.rejects_unknown_flag PROPERTIES WILL_FAIL TRUE)
 endforeach()
+
+add_test(NAME cli.udp_echo.help COMMAND udp_echo --help)
+set_tests_properties(cli.udp_echo.help PROPERTIES PASS_REGULAR_EXPRESSION "usage: udp_echo")
+add_test(NAME cli.udp_echo.rejects_bad_args COMMAND udp_echo send not-an-address hi)
+set_tests_properties(cli.udp_echo.rejects_bad_args PROPERTIES WILL_FAIL TRUE)
