@@ -89,6 +89,9 @@ class Endpoint {
     bool send_raw(const platform::Address& to, std::uint8_t type,
                   std::span<const std::byte> payload);
 
+    /// Whether a Hello from an unknown peer opens a connection (on while hosting).
+    void set_accept_incoming(bool accept) noexcept { config_.accept_incoming = accept; }
+
     /// Reads every waiting packet and dispatches it.
     void receive_all(platform::TimePoint now);
 
