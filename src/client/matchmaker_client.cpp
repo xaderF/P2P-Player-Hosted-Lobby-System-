@@ -66,7 +66,8 @@ void MatchmakerClient::start(Request kind, protocol::Message message, platform::
     }
     // A new request of the same kind supersedes the old one: its reply, if
     // it ever arrives, no longer matches and is ignored.
-    slot(kind) = Pending{.request_id = id, .message = std::move(message), .last_sent = now, .attempts = 1};
+    slot(kind) =
+        Pending{.request_id = id, .message = std::move(message), .last_sent = now, .attempts = 1};
 }
 
 std::optional<MatchmakerClient::Pending>& MatchmakerClient::slot(Request kind) {
@@ -151,8 +152,9 @@ void MatchmakerClient::tick(platform::TimePoint now) {
     }
 
     if (hosted_ && (!last_heartbeat_ || now - *last_heartbeat_ >= config_.heartbeat_interval)) {
-        protocol::send_raw(endpoint_, server_,
-                           protocol::MmHeartbeat{.lobby_id = *hosted_, .player_count = player_count_});
+        protocol::send_raw(
+            endpoint_, server_,
+            protocol::MmHeartbeat{.lobby_id = *hosted_, .player_count = player_count_});
         last_heartbeat_ = now;
     }
 }

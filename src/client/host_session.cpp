@@ -60,7 +60,8 @@ void HostSession::on_message(const platform::Address& from, const protocol::Mess
     if (const auto* chat = std::get_if<protocol::Chat>(&message)) {
         // Attribute the line ourselves: whatever sender the client claimed
         // is ignored.
-        const protocol::Chat line{.sender_id = sender.id, .sender_name = sender.name, .text = chat->text};
+        const protocol::Chat line{
+            .sender_id = sender.id, .sender_name = sender.name, .text = chat->text};
         broadcast(line, now);
         log(LogLine::Kind::Chat, format_chat(sender.name, chat->text));
     } else if (const auto* leave = std::get_if<protocol::Leave>(&message)) {
@@ -90,10 +91,13 @@ void HostSession::on_connect_request(const platform::Address& from,
 
     // Welcome the newcomer, show them who is already here, then tell
     // everyone else about them.
-    protocol::send(endpoint_, from, protocol::ConnectAccept{.player_id = *id, .host_id = kHostId}, now);
-    protocol::send(endpoint_, from, protocol::PlayerJoined{.player_id = kHostId, .name = host_name_}, now);
+    protocol::send(endpoint_, from, protocol::ConnectAccept{.player_id = *id, .host_id = kHostId},
+                   now);
+    protocol::send(endpoint_, from,
+                   protocol::PlayerJoined{.player_id = kHostId, .name = host_name_}, now);
     for (const auto& [addr, player] : players_) {
-        protocol::send(endpoint_, from, protocol::PlayerJoined{.player_id = player.id, .name = player.name}, now);
+        protocol::send(endpoint_, from,
+                       protocol::PlayerJoined{.player_id = player.id, .name = player.name}, now);
     }
     const protocol::PlayerJoined joined{.player_id = *id, .name = req.name};
     broadcast(joined, now);
@@ -137,7 +141,9 @@ bool HostSession::send_chat(std::string_view text, platform::TimePoint now) {
     if (!protocol::is_valid_text(text, protocol::kMaxChatText)) {
         return false;
     }
-    broadcast(protocol::Chat{.sender_id = kHostId, .sender_name = host_name_, .text = std::string{text}}, now);
+    broadcast(
+        protocol::Chat{.sender_id = kHostId, .sender_name = host_name_, .text = std::string{text}},
+        now);
     log(LogLine::Kind::Chat, format_chat(host_name_, text));
     return true;
 }
@@ -177,7 +183,8 @@ std::optional<std::uint8_t> HostSession::free_id() const {
         return std::nullopt;
     }
     for (std::uint8_t id = kHostId + 1; id <= protocol::kMaxPlayers; ++id) {
-        const bool used = std::ranges::any_of(players_, [id](const auto& p) { return p.second.id == id; });
+        const bool used =
+            std::ranges::any_of(players_, [id](const auto& p) { return p.second.id == id; });
         if (!used) {
             return id;
         }

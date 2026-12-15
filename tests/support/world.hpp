@@ -22,7 +22,7 @@ namespace p2p::test {
 
 /// Address + network stack (MemoryIo → optional NetSim → Endpoint).
 class NetNode {
-public:
+  public:
     NetNode(MemoryNetwork& net, platform::Address address,
             std::optional<transport::NetSimConfig> sim = std::nullopt)
         : address_{address},
@@ -33,7 +33,7 @@ public:
     [[nodiscard]] const platform::Address& address() const noexcept { return address_; }
     transport::Endpoint& endpoint() noexcept { return endpoint_; }
 
-private:
+  private:
     platform::Address address_;
     MemoryIo io_;
     std::unique_ptr<transport::NetSim> netsim_;
@@ -41,7 +41,7 @@ private:
 };
 
 class MatchmakerNode {
-public:
+  public:
     MatchmakerNode(MemoryNetwork& net, platform::Address address,
                    matchmaker::MatchmakerConfig config = {})
         : node_{net, address},
@@ -66,20 +66,21 @@ public:
     matchmaker::MatchmakerServer& server() noexcept { return server_; }
     [[nodiscard]] const std::vector<std::string>& log() const noexcept { return log_; }
 
-private:
+  private:
     NetNode node_;
     matchmaker::MatchmakerServer server_;
     std::vector<std::string> log_;
 };
 
 class ClientNode {
-public:
+  public:
     ClientNode(MemoryNetwork& net, platform::Address address, std::string name,
                std::optional<platform::Address> matchmaker,
                std::optional<transport::NetSimConfig> sim = std::nullopt)
         : node_{net, address, sim},
           app_{node_.endpoint(),
-               client::AppConfig{.name = std::move(name), .matchmaker = matchmaker, .private_address = address},
+               client::AppConfig{
+                   .name = std::move(name), .matchmaker = matchmaker, .private_address = address},
                [this](client::LogLine line) { log_.push_back(std::move(line)); }} {}
 
     void step(platform::TimePoint now) {
@@ -104,7 +105,8 @@ public:
 
     /// Whether any log line contains `text`.
     [[nodiscard]] bool saw(std::string_view text) const {
-        return std::ranges::any_of(log_, [&](const auto& l) { return l.text.find(text) != std::string::npos; });
+        return std::ranges::any_of(
+            log_, [&](const auto& l) { return l.text.find(text) != std::string::npos; });
     }
     [[nodiscard]] std::size_t count(std::string_view text) const {
         return static_cast<std::size_t>(std::ranges::count_if(
@@ -119,7 +121,7 @@ public:
         return out;
     }
 
-private:
+  private:
     NetNode node_;
     client::App app_;
     std::vector<client::LogLine> log_;
@@ -128,7 +130,7 @@ private:
 
 /// Steps everything in lockstep on a shared FakeClock.
 class World {
-public:
+  public:
     MemoryNetwork net;
     platform::FakeClock clock;
 
@@ -140,7 +142,8 @@ public:
     ClientNode& add_client(platform::Address address, std::string name,
                            std::optional<platform::Address> matchmaker,
                            std::optional<transport::NetSimConfig> sim = std::nullopt) {
-        clients_.push_back(std::make_unique<ClientNode>(net, address, std::move(name), matchmaker, sim));
+        clients_.push_back(
+            std::make_unique<ClientNode>(net, address, std::move(name), matchmaker, sim));
         return *clients_.back();
     }
 
@@ -163,7 +166,7 @@ public:
 
     [[nodiscard]] platform::TimePoint now() const { return clock.now(); }
 
-private:
+  private:
     void tick(platform::Duration step) {
         clock.advance(step);
         for (auto& m : matchmakers_) {

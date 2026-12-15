@@ -31,7 +31,7 @@ struct AppConfig {
 };
 
 class App {
-public:
+  public:
     enum class State : std::uint8_t { Idle, Hosting, Joining, InRoom };
 
     App(transport::Endpoint& endpoint, AppConfig config, LogSink log);
@@ -63,7 +63,7 @@ public:
         return client_ ? &*client_ : nullptr;
     }
 
-private:
+  private:
     void cmd_help();
     void cmd_list(std::string_view args, platform::TimePoint now);
     void cmd_create(std::string_view args, platform::TimePoint now);

@@ -43,7 +43,8 @@ std::optional<std::uint32_t> parse_lobby_id(std::string_view text) {
 
 bool iequals(std::string_view a, std::string_view b) {
     return std::ranges::equal(a, b, [](char x, char y) {
-        return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+        return std::tolower(static_cast<unsigned char>(x)) ==
+               std::tolower(static_cast<unsigned char>(y));
     });
 }
 
@@ -310,7 +311,8 @@ void App::handle_matchmaker_results(platform::TimePoint now) {
             [&](auto& r) {
                 using T = std::decay_t<decltype(r)>;
                 if constexpr (std::is_same_v<T, MatchmakerClient::Created>) {
-                    info("lobby '" + lobby_name_ + "' is listed (id " + std::to_string(r.lobby_id) + ")");
+                    info("lobby '" + lobby_name_ + "' is listed (id " + std::to_string(r.lobby_id) +
+                         ")");
                 } else if constexpr (std::is_same_v<T, MatchmakerClient::Listed>) {
                     on_listed(r.list, now);
                 } else if constexpr (std::is_same_v<T, MatchmakerClient::Introduced>) {

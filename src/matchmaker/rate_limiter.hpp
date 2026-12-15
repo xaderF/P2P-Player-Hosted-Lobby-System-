@@ -18,7 +18,7 @@ struct RateLimiterConfig {
 };
 
 class RateLimiter {
-public:
+  public:
     explicit RateLimiter(RateLimiterConfig config = {}) : config_{config} {}
 
     /// Spends a token for `ip` if one is available.
@@ -30,7 +30,7 @@ public:
 
     [[nodiscard]] std::size_t tracked() const noexcept { return buckets_.size(); }
 
-private:
+  private:
     struct Bucket {
         double tokens = 0;
         platform::TimePoint updated{};

@@ -21,7 +21,7 @@
 namespace p2p::client {
 
 class MatchmakerClient {
-public:
+  public:
     enum class Request : std::uint8_t { Create, List, Join, Heartbeat };
 
     struct Created {
@@ -72,7 +72,7 @@ public:
     [[nodiscard]] std::optional<std::uint32_t> hosted_lobby() const noexcept { return hosted_; }
     [[nodiscard]] const platform::Address& server() const noexcept { return server_; }
 
-private:
+  private:
     struct Pending {
         std::uint16_t request_id = 0;
         protocol::Message message;

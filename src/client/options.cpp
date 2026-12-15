@@ -31,7 +31,8 @@ std::string usage() {
            "  --connect <ip:port>      join a host directly, without the matchmaker\n"
            "\n"
            "options:\n"
-           "  --headless               text mode: stdin for commands and chat (required until Phase 6)\n"
+           "  --headless               text mode: stdin for commands and chat (required until "
+           "Phase 6)\n"
            "  --matchmaker <ip:port>   matchmaker for /list, /create, /join\n"
            "  --name <name>            your display name (default: player)\n"
            "  --port <n>               local UDP port (default: 7777 with --host, else any)\n"
@@ -67,7 +68,8 @@ std::expected<Options, std::string> parse_options(std::span<const std::string_vi
             }
             const auto a = platform::Address::parse(*v);
             if (!a) {
-                return std::unexpected(std::string{arg} + ": expected ip:port, got '" + std::string{*v} + "'");
+                return std::unexpected(std::string{arg} + ": expected ip:port, got '" +
+                                       std::string{*v} + "'");
             }
             return *a;
         };

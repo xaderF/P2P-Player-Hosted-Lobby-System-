@@ -21,7 +21,7 @@
 namespace p2p::client {
 
 class HostSession {
-public:
+  public:
     static constexpr std::uint8_t kHostId = 1;
 
     HostSession(transport::Endpoint& endpoint, std::string host_name, std::uint8_t max_players,
@@ -45,7 +45,7 @@ public:
     [[nodiscard]] std::uint8_t player_count() const noexcept;
     [[nodiscard]] std::vector<std::string> player_names() const;
 
-private:
+  private:
     struct Player {
         std::uint8_t id = 0;
         std::string name;

@@ -22,9 +22,9 @@ struct Options {
     std::string name = "player";
     std::optional<std::uint16_t> port;  ///< Default: 7777 when --host, else any free port.
 
-    bool host = false;                           ///< --host: host right away.
-    std::optional<platform::Address> connect;    ///< --connect: join a host directly.
-    std::optional<platform::Address> matchmaker; ///< --matchmaker: lobby browser.
+    bool host = false;                            ///< --host: host right away.
+    std::optional<platform::Address> connect;     ///< --connect: join a host directly.
+    std::optional<platform::Address> matchmaker;  ///< --matchmaker: lobby browser.
     std::string password;
     std::uint8_t max_players = 4;
 

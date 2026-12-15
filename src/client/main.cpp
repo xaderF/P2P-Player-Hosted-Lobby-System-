@@ -35,9 +35,15 @@ using namespace p2p;
 
 void print(const client::LogLine& line) {
     switch (line.kind) {
-        case client::LogLine::Kind::Chat: std::cout << line.text; break;
-        case client::LogLine::Kind::Info: std::cout << "* " << line.text; break;
-        case client::LogLine::Kind::Error: std::cout << "! " << line.text; break;
+        case client::LogLine::Kind::Chat:
+            std::cout << line.text;
+            break;
+        case client::LogLine::Kind::Info:
+            std::cout << "* " << line.text;
+            break;
+        case client::LogLine::Kind::Error:
+            std::cout << "! " << line.text;
+            break;
     }
     std::cout << std::endl;  // flush every line: output is often piped
 }
@@ -46,7 +52,8 @@ int run(const client::Options& options) {
     const std::uint16_t port = options.port.value_or(options.host ? client::kDefaultHostPort : 0);
     auto socket = platform::UdpSocket::bind(platform::Address::any(port));
     if (!socket) {
-        std::cerr << "peer_client: can't bind UDP port " << port << ": " << socket.error().message() << "\n";
+        std::cerr << "peer_client: can't bind UDP port " << port << ": " << socket.error().message()
+                  << "\n";
         return EXIT_FAILURE;
     }
     const auto local = socket->local_address();
@@ -60,7 +67,8 @@ int run(const client::Options& options) {
 
     auto signals = platform::SignalPipe::create({SIGINT, SIGTERM});
     if (!signals) {
-        std::cerr << "peer_client: can't install signal handlers: " << signals.error().message() << "\n";
+        std::cerr << "peer_client: can't install signal handlers: " << signals.error().message()
+                  << "\n";
         return EXIT_FAILURE;
     }
 
@@ -70,9 +78,11 @@ int run(const client::Options& options) {
         const auto& s = *options.simulate;
         print({client::LogLine::Kind::Info,
                "simulating " + std::to_string(static_cast<int>(s.loss * 100)) + "% loss, " +
-                   std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(s.latency).count()) +
+                   std::to_string(
+                       std::chrono::duration_cast<std::chrono::milliseconds>(s.latency).count()) +
                    " ms lag, ±" +
-                   std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(s.jitter).count()) +
+                   std::to_string(
+                       std::chrono::duration_cast<std::chrono::milliseconds>(s.jitter).count()) +
                    " ms jitter"});
     }
 
@@ -90,9 +100,11 @@ int run(const client::Options& options) {
     } else if (options.connect) {
         app.connect(*options.connect, password, clock.now());
     } else if (options.matchmaker) {
-        print({client::LogLine::Kind::Info, "lobby browser: /list, /create <name>, /join <id|name>, /help"});
+        print({client::LogLine::Kind::Info,
+               "lobby browser: /list, /create <name>, /join <id|name>, /help"});
     } else {
-        print({client::LogLine::Kind::Error, "nothing to do: use --host, --connect, or --matchmaker"});
+        print({client::LogLine::Kind::Error,
+               "nothing to do: use --host, --connect, or --matchmaker"});
         return 2;
     }
 
@@ -161,7 +173,8 @@ int main(int argc, char** argv) {
         return EXIT_SUCCESS;
     }
     if (!options->headless) {
-        std::cerr << "peer_client: the graphical UI arrives in Phase 6; run with --headless for now\n";
+        std::cerr
+            << "peer_client: the graphical UI arrives in Phase 6; run with --headless for now\n";
         return 2;
     }
     return run(*options);

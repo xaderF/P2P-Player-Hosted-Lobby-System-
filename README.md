@@ -1,6 +1,6 @@
 # P2P Player-Hosted Lobby System
 
-> 🚧 **Under construction.** This README describes the planned scope. Nothing below is working yet, and checkboxes will be ticked as features are built. Progress and design notes live in [`PLANNING.md`](PLANNING.md).
+> 🚧 **Under construction.** This README describes the planned scope; ticked boxes are built and tested. Today: reliable UDP, a matchmaker with lobbies, and a headless text client that chats over direct or matchmaker-introduced connections (see [Building and running](#building-and-running)). NAT traversal and the graphical client are next. Progress and design notes live in [`PLANNING.md`](PLANNING.md).
 
 A from-scratch peer-to-peer multiplayer lobby system written in **C++23 on raw BSD sockets**. No game engine, no networking library: just UDP, a small binary protocol, and a lightweight matchmaking server that helps two players on different home networks find each other and connect directly.
 
@@ -57,7 +57,7 @@ Two executables:
 ### MVP
 - [x] **Binary protocol**: fixed packet header, explicit serialization (no JSON on the wire)
 - [x] **Reliable-over-UDP**: reliable channel for lobby events (join, leave, chat, kick, ready), unreliable sequenced channel for movement
-- [ ] **Lobby browser**: host a named lobby (public or password-protected), list and search open lobbies
+- [x] **Lobby browser**: host a named lobby (public or password-protected), list and search open lobbies
 - [ ] **NAT traversal**: UDP hole punching between two different home networks, with relay through the matchmaker when punching fails (symmetric NAT)
 - [ ] **Host authority**: fixed 20 Hz tick, input → simulate → snapshot, host validates actions
 - [ ] **Lobby controls**: ready-up, chat, kick, toggle privacy, start/reset session
@@ -126,12 +126,30 @@ To see the wire format working, run the Phase 1 dev tool in two terminals:
 ./build/debug/src/tools/udp_echo/udp_echo send 127.0.0.1:9000 "hello" 5
 ```
 
-🚧 The networking core (sockets, wire format, reliable UDP, network simulator) is built and tested, but the apps are still stubs: only `--help` and `--version` work. Usage will eventually look like this:
+### Headless mode (works now)
+
+The graphical client arrives in Phase 6. Until then `peer_client --headless` is a text client: lines you type are chat, and commands start with `/`.
+
+**Direct connection** (no matchmaker), in two terminals:
 
 ```bash
-./build/release/src/matchmaker/matchmaker --port 7777
-./build/release/src/client/peer_client --matchmaker <host>:7777 --name alice
+./build/debug/src/client/peer_client --headless --host --name alice                 # listens on UDP 7777
+./build/debug/src/client/peer_client --headless --connect 127.0.0.1:7777 --name bob
 ```
+
+**Through the matchmaker**, in three terminals:
+
+```bash
+./build/debug/src/matchmaker/matchmaker                                             # UDP 9000
+./build/debug/src/client/peer_client --headless --matchmaker 127.0.0.1:9000 --name alice
+#   /create friday [password]
+./build/debug/src/client/peer_client --headless --matchmaker 127.0.0.1:9000 --name bob
+#   /list   then   /join friday [password]
+```
+
+Other commands: `/who`, `/leave`, `/quit`, `/help`. Add `--simulate-loss 20 --simulate-lag 100 --simulate-jitter 20` to any client to see the reliability layer cope with a bad network. Kill a client with `kill -9` and the others notice within 5 s.
+
+`tests/e2e/run.sh build/debug direct|lobby` scripts both scenarios with real processes (ctest runs them too).
 
 ---
 

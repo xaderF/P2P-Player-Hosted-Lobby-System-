@@ -19,7 +19,7 @@
 namespace p2p::platform {
 
 class SignalPipe {
-public:
+  public:
     /// Installs handlers for `signals`. Only one SignalPipe may exist at a
     /// time (signal handlers are process-wide); a second create() fails with
     /// EBUSY. Destroying it restores the previous handlers.
@@ -38,7 +38,7 @@ public:
     /// received, or 0 if none.
     int drain() noexcept;
 
-private:
+  private:
     SignalPipe(Fd read, Fd write, std::initializer_list<int> signals);
 
     Fd read_;

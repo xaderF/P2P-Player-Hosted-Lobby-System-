@@ -387,22 +387,38 @@ std::optional<std::vector<std::byte>> encode(const Message& message) {
 
 std::expected<Message, DecodeError> decode(std::uint8_t type, std::span<const std::byte> payload) {
     switch (static_cast<MessageType>(type)) {
-        case MessageType::CreateLobby: return decode_as<CreateLobby>(payload);
-        case MessageType::LobbyCreated: return decode_as<LobbyCreated>(payload);
-        case MessageType::ListLobbies: return decode_as<ListLobbies>(payload);
-        case MessageType::LobbyList: return decode_as<LobbyList>(payload);
-        case MessageType::JoinLobby: return decode_as<JoinLobby>(payload);
-        case MessageType::Introduce: return decode_as<Introduce>(payload);
-        case MessageType::MmHeartbeat: return decode_as<MmHeartbeat>(payload);
-        case MessageType::CloseLobby: return decode_as<CloseLobby>(payload);
-        case MessageType::MmError: return decode_as<MmError>(payload);
-        case MessageType::ConnectRequest: return decode_as<ConnectRequest>(payload);
-        case MessageType::ConnectAccept: return decode_as<ConnectAccept>(payload);
-        case MessageType::ConnectReject: return decode_as<ConnectReject>(payload);
-        case MessageType::Chat: return decode_as<Chat>(payload);
-        case MessageType::PlayerJoined: return decode_as<PlayerJoined>(payload);
-        case MessageType::PlayerLeft: return decode_as<PlayerLeft>(payload);
-        case MessageType::Leave: return decode_as<Leave>(payload);
+        case MessageType::CreateLobby:
+            return decode_as<CreateLobby>(payload);
+        case MessageType::LobbyCreated:
+            return decode_as<LobbyCreated>(payload);
+        case MessageType::ListLobbies:
+            return decode_as<ListLobbies>(payload);
+        case MessageType::LobbyList:
+            return decode_as<LobbyList>(payload);
+        case MessageType::JoinLobby:
+            return decode_as<JoinLobby>(payload);
+        case MessageType::Introduce:
+            return decode_as<Introduce>(payload);
+        case MessageType::MmHeartbeat:
+            return decode_as<MmHeartbeat>(payload);
+        case MessageType::CloseLobby:
+            return decode_as<CloseLobby>(payload);
+        case MessageType::MmError:
+            return decode_as<MmError>(payload);
+        case MessageType::ConnectRequest:
+            return decode_as<ConnectRequest>(payload);
+        case MessageType::ConnectAccept:
+            return decode_as<ConnectAccept>(payload);
+        case MessageType::ConnectReject:
+            return decode_as<ConnectReject>(payload);
+        case MessageType::Chat:
+            return decode_as<Chat>(payload);
+        case MessageType::PlayerJoined:
+            return decode_as<PlayerJoined>(payload);
+        case MessageType::PlayerLeft:
+            return decode_as<PlayerLeft>(payload);
+        case MessageType::Leave:
+            return decode_as<Leave>(payload);
     }
     return std::unexpected(DecodeError::UnknownType);
 }

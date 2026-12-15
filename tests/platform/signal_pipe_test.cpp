@@ -34,18 +34,18 @@ TEST(SignalPipe, OnlyOneAtATime) {
 }
 
 TEST(SignalPipe, RestoresPreviousHandlerOnDestruction) {
-    struct sigaction ignore {};
+    struct sigaction ignore{};
     ignore.sa_handler = SIG_IGN;
-    struct sigaction saved {};
+    struct sigaction saved{};
     ASSERT_EQ(::sigaction(SIGUSR2, &ignore, &saved), 0);
     {
         auto pipe = SignalPipe::create({SIGUSR2});
         ASSERT_TRUE(pipe.has_value());
-        struct sigaction current {};
+        struct sigaction current{};
         ::sigaction(SIGUSR2, nullptr, &current);
         EXPECT_NE(current.sa_handler, SIG_IGN);
     }
-    struct sigaction after {};
+    struct sigaction after{};
     ::sigaction(SIGUSR2, nullptr, &after);
     EXPECT_EQ(after.sa_handler, SIG_IGN);
     ::sigaction(SIGUSR2, &saved, nullptr);

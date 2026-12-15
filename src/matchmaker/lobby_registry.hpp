@@ -18,9 +18,9 @@ namespace p2p::matchmaker {
 
 struct Lobby {
     std::uint32_t id = 0;
-    std::string name;
-    platform::Address host_public;   ///< Where the host's packets come from.
-    platform::Address host_private;  ///< What the host reports as its LAN address.
+    std::string name{};
+    platform::Address host_public{};   ///< Where the host's packets come from.
+    platform::Address host_private{};  ///< What the host reports as its LAN address.
     std::uint8_t max_players = 0;
     std::uint8_t player_count = 1;
     std::uint32_t password_hash = 0;  ///< 0 = open.
@@ -28,7 +28,7 @@ struct Lobby {
 };
 
 class LobbyRegistry {
-public:
+  public:
     struct Page {
         std::vector<const Lobby*> lobbies;
         std::uint8_t page = 0;
@@ -57,7 +57,7 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept { return lobbies_.size(); }
 
-private:
+  private:
     std::map<std::uint32_t, Lobby> lobbies_;
     std::mt19937 rng_;
 };

@@ -62,12 +62,12 @@ std::expected<SignalPipe, std::error_code> SignalPipe::create(std::initializer_l
 SignalPipe::SignalPipe(Fd read, Fd write, std::initializer_list<int> signals)
     : read_{std::move(read)}, write_{std::move(write)}, active_{true} {
     g_write_fd.store(write_.get());
-    struct sigaction action {};
+    struct sigaction action{};
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
     action.sa_flags = SA_RESTART;
     for (const int sig : signals) {
-        struct sigaction old {};
+        struct sigaction old{};
         if (::sigaction(sig, &action, &old) == 0) {
             previous_.emplace_back(sig, old);
         }

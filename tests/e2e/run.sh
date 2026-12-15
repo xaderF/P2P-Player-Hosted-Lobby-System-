@@ -89,6 +89,7 @@ direct)
 
     kill -9 "$PID_bob"
     killed=$SECONDS
+    wait "$PID_bob" 2>/dev/null || true  # reap quietly (no "Killed: 9" notice)
     wait_for alice "bob left (timed out)" 7
     elapsed=$((SECONDS - killed))
     ((elapsed <= 6)) || fail "timeout took ${elapsed}s"

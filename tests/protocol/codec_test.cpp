@@ -18,15 +18,27 @@ std::vector<Message> samples() {
     const auto a = Address::from_octets(203, 0, 113, 7, 50000);
     const auto b = Address::from_octets(192, 168, 1, 20, 7777);
     return {
-        CreateLobby{.request_id = 1, .name = "friday night", .max_players = 3, .password_hash = 42, .private_address = b},
+        CreateLobby{.request_id = 1,
+                    .name = "friday night",
+                    .max_players = 3,
+                    .password_hash = 42,
+                    .private_address = b},
         LobbyCreated{.request_id = 1, .lobby_id = 0xDEADBEEF},
         ListLobbies{.request_id = 2, .search = "fri", .page = 1},
-        LobbyList{.request_id = 2, .page = 0, .page_count = 1,
-                  .lobbies = {{.lobby_id = 5, .name = "a", .players = 1, .max_players = 4, .locked = false},
-                              {.lobby_id = 6, .name = "b", .players = 2, .max_players = 2, .locked = true}}},
+        LobbyList{
+            .request_id = 2,
+            .page = 0,
+            .page_count = 1,
+            .lobbies =
+                {{.lobby_id = 5, .name = "a", .players = 1, .max_players = 4, .locked = false},
+                 {.lobby_id = 6, .name = "b", .players = 2, .max_players = 2, .locked = true}}},
         LobbyList{.request_id = 3},
         JoinLobby{.request_id = 4, .lobby_id = 5, .password_hash = 0, .private_address = a},
-        Introduce{.request_id = 4, .lobby_id = 5, .peer_is_host = true, .peer_public = a, .peer_private = b},
+        Introduce{.request_id = 4,
+                  .lobby_id = 5,
+                  .peer_is_host = true,
+                  .peer_public = a,
+                  .peer_private = b},
         MmHeartbeat{.lobby_id = 5, .player_count = 2},
         CloseLobby{.lobby_id = 5},
         MmError{.request_id = 4, .code = MmErrorCode::WrongPassword},
@@ -55,7 +67,11 @@ TEST(Codec, EveryMessageFitsInOnePacket) {
     // The largest message: a full page of lobbies with maximum-length names.
     LobbyList list{.request_id = 1, .page = 0, .page_count = 1, .lobbies = {}};
     for (std::uint32_t i = 1; i <= kLobbyPageSize; ++i) {
-        list.lobbies.push_back({.lobby_id = i, .name = std::string(kMaxLobbyName, 'x'), .players = 4, .max_players = 4, .locked = true});
+        list.lobbies.push_back({.lobby_id = i,
+                                .name = std::string(kMaxLobbyName, 'x'),
+                                .players = 4,
+                                .max_players = 4,
+                                .locked = true});
     }
     const auto bytes = encode(list);
     ASSERT_TRUE(bytes.has_value());
@@ -64,7 +80,8 @@ TEST(Codec, EveryMessageFitsInOnePacket) {
 
 TEST(Codec, UnknownTypeIsRejected) {
     EXPECT_EQ(decode(0x7F, {}).error(), DecodeError::UnknownType);
-    EXPECT_EQ(decode(0x02, {}).error(), DecodeError::UnknownType) << "transport control types aren't messages";
+    EXPECT_EQ(decode(0x02, {}).error(), DecodeError::UnknownType)
+        << "transport control types aren't messages";
 }
 
 TEST(Codec, TruncatedAndPaddedPayloadsAreMalformed) {
@@ -74,10 +91,12 @@ TEST(Codec, TruncatedAndPaddedPayloadsAreMalformed) {
         if (!bytes.empty()) {
             auto truncated = bytes;
             truncated.pop_back();
-            EXPECT_EQ(decode(type, truncated).error(), DecodeError::Malformed) << "type 0x" << std::hex << int{type};
+            EXPECT_EQ(decode(type, truncated).error(), DecodeError::Malformed)
+                << "type 0x" << std::hex << int{type};
         }
         bytes.push_back(std::byte{0});
-        EXPECT_EQ(decode(type, bytes).error(), DecodeError::Malformed) << "type 0x" << std::hex << int{type};
+        EXPECT_EQ(decode(type, bytes).error(), DecodeError::Malformed)
+            << "type 0x" << std::hex << int{type};
     }
 }
 
@@ -92,25 +111,34 @@ TEST(Codec, OutOfRangeFieldsAreInvalid) {
         return std::vector<std::byte>{w.written().begin(), w.written().end()};
     };
     const auto chat = std::to_underlying(MessageType::Chat);
-    EXPECT_EQ(decode(chat, chat_bytes("bob", "")).error(), DecodeError::InvalidField) << "empty text";
-    EXPECT_EQ(decode(chat, chat_bytes("bob", std::string(kMaxChatText + 1, 'x'))).error(), DecodeError::InvalidField);
-    EXPECT_EQ(decode(chat, chat_bytes("bob", "\x1b[2Jcleared your screen")).error(), DecodeError::InvalidField)
+    EXPECT_EQ(decode(chat, chat_bytes("bob", "")).error(), DecodeError::InvalidField)
+        << "empty text";
+    EXPECT_EQ(decode(chat, chat_bytes("bob", std::string(kMaxChatText + 1, 'x'))).error(),
+              DecodeError::InvalidField);
+    EXPECT_EQ(decode(chat, chat_bytes("bob", "\x1b[2Jcleared your screen")).error(),
+              DecodeError::InvalidField)
         << "terminal escape sequences are refused";
     EXPECT_EQ(decode(chat, chat_bytes("b\nob", "hi")).error(), DecodeError::InvalidField);
     EXPECT_TRUE(decode(chat, chat_bytes("zoë", "héllo")).has_value()) << "UTF-8 is fine";
 
     // Enum out of range.
-    EXPECT_EQ(decode(std::to_underlying(MessageType::Leave), test::bytes({9})).error(), DecodeError::InvalidField);
-    EXPECT_EQ(decode(std::to_underlying(MessageType::ConnectReject), test::bytes({0})).error(), DecodeError::InvalidField);
+    EXPECT_EQ(decode(std::to_underlying(MessageType::Leave), test::bytes({9})).error(),
+              DecodeError::InvalidField);
+    EXPECT_EQ(decode(std::to_underlying(MessageType::ConnectReject), test::bytes({0})).error(),
+              DecodeError::InvalidField);
     // Bool that is neither 0 nor 1.
     auto intro = *encode(Introduce{.request_id = 1, .lobby_id = 2, .peer_is_host = true});
     intro.at(6) = std::byte{2};
-    EXPECT_EQ(decode(std::to_underlying(MessageType::Introduce), intro).error(), DecodeError::InvalidField);
+    EXPECT_EQ(decode(std::to_underlying(MessageType::Introduce), intro).error(),
+              DecodeError::InvalidField);
     // Zero ids.
-    EXPECT_EQ(decode(std::to_underlying(MessageType::JoinLobby), *encode(JoinLobby{.lobby_id = 1})).has_value(), true);
+    EXPECT_EQ(decode(std::to_underlying(MessageType::JoinLobby), *encode(JoinLobby{.lobby_id = 1}))
+                  .has_value(),
+              true);
     auto join = *encode(JoinLobby{.lobby_id = 1});
     std::fill(join.begin() + 2, join.begin() + 6, std::byte{0});
-    EXPECT_EQ(decode(std::to_underlying(MessageType::JoinLobby), join).error(), DecodeError::InvalidField);
+    EXPECT_EQ(decode(std::to_underlying(MessageType::JoinLobby), join).error(),
+              DecodeError::InvalidField);
 }
 
 TEST(Codec, LobbyListCountIsCheckedBeforeAllocating) {

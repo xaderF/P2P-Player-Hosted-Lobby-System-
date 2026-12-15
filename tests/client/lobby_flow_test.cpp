@@ -18,7 +18,7 @@ constexpr Address kBob = Address::from_octets(198, 51, 100, 2, 50001);
 constexpr Address kCarol = Address::from_octets(198, 51, 100, 3, 50002);
 
 class LobbyFlowTest : public ::testing::Test {
-protected:
+  protected:
     LobbyFlowTest() : mm{world.add_matchmaker(kMatchmaker)} {}
 
     ClientNode& player(Address address, std::string name,
@@ -144,18 +144,23 @@ TEST_F(LobbyFlowTest, RequestsAreRetriedOverALossyLink) {
     const auto requests_before = mm.server().stats().requests;
     for (int i = 0; i < 5; ++i) {
         say(bob, "/list");
-        ASSERT_TRUE(world.run_until([&] { return bob.count("friday  1/4") > static_cast<std::size_t>(i) ||
-                                                   bob.saw("not responding"); },
-                                    5s));
+        ASSERT_TRUE(world.run_until(
+            [&] {
+                return bob.count("friday  1/4") > static_cast<std::size_t>(i) ||
+                       bob.saw("not responding");
+            },
+            5s));
     }
     EXPECT_EQ(bob.count("friday  1/4"), 5U) << bob.dump();
     EXPECT_GT(mm.server().stats().requests - requests_before, 5U) << "some requests needed retries";
 }
 
 TEST_F(LobbyFlowTest, MatchmakerNotRespondingIsReported) {
-    auto& bob = world.add_client(kBob, "bob", Address::from_octets(192, 0, 2, 1, 9000));  // nobody there
+    auto& bob =
+        world.add_client(kBob, "bob", Address::from_octets(192, 0, 2, 1, 9000));  // nobody there
     say(bob, "/list");
-    ASSERT_TRUE(wait_for(bob, "could not list lobbies: matchmaker not responding", 5s)) << bob.dump();
+    ASSERT_TRUE(wait_for(bob, "could not list lobbies: matchmaker not responding", 5s))
+        << bob.dump();
 }
 
 TEST_F(LobbyFlowTest, CommandsCheckState) {

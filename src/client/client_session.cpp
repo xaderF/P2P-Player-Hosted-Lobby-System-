@@ -33,16 +33,19 @@ void ClientSession::on_event(const transport::Event& event, platform::TimePoint 
     if (const auto* c = std::get_if<transport::event::Connected>(&event); c && c->peer == host_) {
         state_ = State::Joining;
         protocol::send(endpoint_, host_,
-                       protocol::ConnectRequest{.name = name_, .password_hash = password_hash_}, now);
+                       protocol::ConnectRequest{.name = name_, .password_hash = password_hash_},
+                       now);
         return;
     }
-    if (const auto* msg = std::get_if<transport::event::Message>(&event); msg && msg->from == host_) {
+    if (const auto* msg = std::get_if<transport::event::Message>(&event);
+        msg && msg->from == host_) {
         if (const auto decoded = protocol::decode(msg->type, msg->payload)) {
             on_message(*decoded, now);
         }
         return;
     }
-    if (const auto* dc = std::get_if<transport::event::Disconnected>(&event); dc && dc->peer == host_) {
+    if (const auto* dc = std::get_if<transport::event::Disconnected>(&event);
+        dc && dc->peer == host_) {
         if (host_said_goodbye_) {
             return;  // already reported why
         }
@@ -66,7 +69,8 @@ void ClientSession::on_message(const protocol::Message& message, platform::TimeP
             } else if constexpr (std::is_same_v<T, protocol::PlayerJoined>) {
                 roster_[m.player_id] = m.name;
                 if (m.player_id != my_id_ && state_ == State::Joined) {
-                    log(LogLine::Kind::Info, m.name + (m.player_id == host_id_ ? " (host)" : "") + " is here");
+                    log(LogLine::Kind::Info,
+                        m.name + (m.player_id == host_id_ ? " (host)" : "") + " is here");
                 }
             } else if constexpr (std::is_same_v<T, protocol::PlayerLeft>) {
                 const auto it = roster_.find(m.player_id);

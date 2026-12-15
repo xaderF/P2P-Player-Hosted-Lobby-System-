@@ -19,7 +19,7 @@ constexpr Address kBob = Address::from_octets(10, 0, 0, 2, 50001);
 constexpr Address kCarol = Address::from_octets(10, 0, 0, 3, 50002);
 
 class DirectChatTest : public ::testing::Test {
-protected:
+  protected:
     /// alice hosts; others connect to her.
     ClientNode& start_host(std::uint32_t password = 0) {
         auto& host = world.add_client(kAlice, "alice", std::nullopt, sim);
@@ -53,7 +53,8 @@ TEST_F(DirectChatTest, ClientJoinsAndBothSidesChat) {
     world.run(100ms);
 
     EXPECT_TRUE(alice.saw("<bob> hi alice"));
-    EXPECT_TRUE(bob.saw("<bob> hi alice")) << "the host echoes chat back, so everyone sees one order";
+    EXPECT_TRUE(bob.saw("<bob> hi alice"))
+        << "the host echoes chat back, so everyone sees one order";
     EXPECT_TRUE(bob.saw("<alice> hey bob"));
     EXPECT_TRUE(alice.saw("<alice> hey bob"));
 }
@@ -88,7 +89,8 @@ TEST_F(DirectChatTest, ChatArrivesInOrderOverALossyNetwork) {
         bob.app().handle_line("msg " + std::to_string(i), world.now());
         world.run(10ms);
     }
-    ASSERT_TRUE(world.run_until([&] { return alice.count("<bob> msg") == 20; }, 20s)) << alice.dump();
+    ASSERT_TRUE(world.run_until([&] { return alice.count("<bob> msg") == 20; }, 20s))
+        << alice.dump();
 
     int expected = 0;
     for (const auto& line : alice.log()) {
@@ -105,7 +107,8 @@ TEST_F(DirectChatTest, KilledClientTimesOutAtTheHost) {
 
     bob.kill();
     const auto killed_at = world.now();
-    ASSERT_TRUE(world.run_until([&] { return alice.saw("bob left (timed out)"); }, 10s)) << alice.dump();
+    ASSERT_TRUE(world.run_until([&] { return alice.saw("bob left (timed out)"); }, 10s))
+        << alice.dump();
     // The 5 s timeout runs from the last packet heard, plus one 5 ms tick.
     EXPECT_LE(world.now() - killed_at, platform::Duration{5s + 5ms});
 }
@@ -160,7 +163,8 @@ TEST_F(DirectChatTest, WrongPasswordIsRejected) {
 TEST_F(DirectChatTest, FifthPlayerIsTurnedAway) {
     start_host();
     for (std::uint16_t i = 0; i < 3; ++i) {
-        auto& c = join(Address::from_octets(10, 0, 1, static_cast<std::uint8_t>(i), 5000), "p" + std::to_string(i));
+        auto& c = join(Address::from_octets(10, 0, 1, static_cast<std::uint8_t>(i), 5000),
+                       "p" + std::to_string(i));
         ASSERT_TRUE(joined(c));
     }
     auto& extra = join(Address::from_octets(10, 0, 2, 0, 5000), "extra");
@@ -175,7 +179,8 @@ TEST_F(DirectChatTest, HostAttributesChatSoClientsCantImpersonate) {
 
     // Bob's client lies about who is speaking.
     protocol::send(bob.endpoint(), kAlice,
-                   protocol::Chat{.sender_id = 1, .sender_name = "alice", .text = "I am alice"}, world.now());
+                   protocol::Chat{.sender_id = 1, .sender_name = "alice", .text = "I am alice"},
+                   world.now());
     world.run(50ms);
     EXPECT_TRUE(alice.saw("<bob> I am alice"));
     EXPECT_FALSE(alice.saw("<alice> I am alice"));

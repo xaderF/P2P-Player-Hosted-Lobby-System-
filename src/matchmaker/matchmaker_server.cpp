@@ -64,7 +64,8 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::CreateL
     if (Lobby* existing = registry_.find_by_host(from)) {
         if (existing->name == m.name) {
             existing->last_heartbeat = now;
-            send_(from, protocol::LobbyCreated{.request_id = m.request_id, .lobby_id = existing->id});
+            send_(from,
+                  protocol::LobbyCreated{.request_id = m.request_id, .lobby_id = existing->id});
             return;
         }
         registry_.remove(existing->id);
@@ -91,7 +92,10 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::CreateL
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::ListLobbies& m) {
     const auto page = registry_.list(m.search, m.page, protocol::kLobbyPageSize);
-    protocol::LobbyList reply{.request_id = m.request_id, .page = page.page, .page_count = page.page_count, .lobbies = {}};
+    protocol::LobbyList reply{.request_id = m.request_id,
+                              .page = page.page,
+                              .page_count = page.page_count,
+                              .lobbies = {}};
     for (const Lobby* lobby : page.lobbies) {
         reply.lobbies.push_back(protocol::LobbySummary{
             .lobby_id = lobby->id,
@@ -139,7 +143,8 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::JoinLob
                                   .peer_public = from,
                                   .peer_private = m.private_address,
                               });
-    log(from.to_string() + " joining lobby " + std::to_string(lobby->id) + " '" + lobby->name + "'");
+    log(from.to_string() + " joining lobby " + std::to_string(lobby->id) + " '" + lobby->name +
+        "'");
 }
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::MmHeartbeat& m,

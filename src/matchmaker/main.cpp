@@ -44,12 +44,14 @@ void log(std::string_view line) {
 int run(std::uint16_t port) {
     auto socket = platform::UdpSocket::bind(platform::Address::any(port));
     if (!socket) {
-        std::cerr << "matchmaker: can't bind UDP port " << port << ": " << socket.error().message() << "\n";
+        std::cerr << "matchmaker: can't bind UDP port " << port << ": " << socket.error().message()
+                  << "\n";
         return EXIT_FAILURE;
     }
     auto signals = platform::SignalPipe::create({SIGINT, SIGTERM});
     if (!signals) {
-        std::cerr << "matchmaker: can't install signal handlers: " << signals.error().message() << "\n";
+        std::cerr << "matchmaker: can't install signal handlers: " << signals.error().message()
+                  << "\n";
         return EXIT_FAILURE;
     }
 

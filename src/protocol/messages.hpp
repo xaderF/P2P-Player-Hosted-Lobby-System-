@@ -80,10 +80,10 @@ enum class LeaveReason : std::uint8_t {
 struct CreateLobby {
     static constexpr auto kType = MessageType::CreateLobby;
     std::uint16_t request_id = 0;
-    std::string name;
+    std::string name{};
     std::uint8_t max_players = kMaxPlayers;
-    std::uint32_t password_hash = 0;  ///< 0 = no password.
-    platform::Address private_address;  ///< Host's LAN address (same-LAN case, Phase 5).
+    std::uint32_t password_hash = 0;      ///< 0 = no password.
+    platform::Address private_address{};  ///< Host's LAN address (same-LAN case, Phase 5).
     friend bool operator==(const CreateLobby&, const CreateLobby&) = default;
 };
 
@@ -97,14 +97,14 @@ struct LobbyCreated {
 struct ListLobbies {
     static constexpr auto kType = MessageType::ListLobbies;
     std::uint16_t request_id = 0;
-    std::string search;  ///< Case-insensitive substring; empty = all.
+    std::string search{};  ///< Case-insensitive substring; empty = all.
     std::uint8_t page = 0;
     friend bool operator==(const ListLobbies&, const ListLobbies&) = default;
 };
 
 struct LobbySummary {
     std::uint32_t lobby_id = 0;
-    std::string name;
+    std::string name{};
     std::uint8_t players = 0;
     std::uint8_t max_players = 0;
     bool locked = false;  ///< Password-protected.
@@ -116,7 +116,7 @@ struct LobbyList {
     std::uint16_t request_id = 0;
     std::uint8_t page = 0;
     std::uint8_t page_count = 0;
-    std::vector<LobbySummary> lobbies;  ///< At most kLobbyPageSize.
+    std::vector<LobbySummary> lobbies{};  ///< At most kLobbyPageSize.
     friend bool operator==(const LobbyList&, const LobbyList&) = default;
 };
 
@@ -125,7 +125,7 @@ struct JoinLobby {
     std::uint16_t request_id = 0;
     std::uint32_t lobby_id = 0;
     std::uint32_t password_hash = 0;
-    platform::Address private_address;
+    platform::Address private_address{};
     friend bool operator==(const JoinLobby&, const JoinLobby&) = default;
 };
 
@@ -135,8 +135,8 @@ struct Introduce {
     std::uint16_t request_id = 0;  ///< The joiner's JoinLobby request_id; 0 to the host.
     std::uint32_t lobby_id = 0;
     bool peer_is_host = false;
-    platform::Address peer_public;   ///< As seen by the matchmaker.
-    platform::Address peer_private;  ///< As reported by the peer itself.
+    platform::Address peer_public{};   ///< As seen by the matchmaker.
+    platform::Address peer_private{};  ///< As reported by the peer itself.
     friend bool operator==(const Introduce&, const Introduce&) = default;
 };
 
@@ -170,7 +170,7 @@ struct ConnectRequest {
     static constexpr auto kType = MessageType::ConnectRequest;
     static constexpr auto kChannel = transport::Channel::Reliable;
     std::uint8_t version = kProtocolVersion;
-    std::string name;
+    std::string name{};
     std::uint32_t password_hash = 0;
     friend bool operator==(const ConnectRequest&, const ConnectRequest&) = default;
 };
@@ -196,8 +196,8 @@ struct Chat {
     static constexpr auto kType = MessageType::Chat;
     static constexpr auto kChannel = transport::Channel::Reliable;
     std::uint8_t sender_id = 0;
-    std::string sender_name;
-    std::string text;
+    std::string sender_name{};
+    std::string text{};
     friend bool operator==(const Chat&, const Chat&) = default;
 };
 
@@ -205,7 +205,7 @@ struct PlayerJoined {
     static constexpr auto kType = MessageType::PlayerJoined;
     static constexpr auto kChannel = transport::Channel::Reliable;
     std::uint8_t player_id = 0;
-    std::string name;
+    std::string name{};
     friend bool operator==(const PlayerJoined&, const PlayerJoined&) = default;
 };
 

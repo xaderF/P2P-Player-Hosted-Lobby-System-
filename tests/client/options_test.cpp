@@ -24,7 +24,8 @@ TEST(Options, Defaults) {
 }
 
 TEST(Options, HostMode) {
-    const auto o = parse({"--headless", "--host", "--name", "alice", "--port", "7000", "--password", "pw"});
+    const auto o =
+        parse({"--headless", "--host", "--name", "alice", "--port", "7000", "--password", "pw"});
     ASSERT_TRUE(o.has_value()) << o.error();
     EXPECT_TRUE(o->headless);
     EXPECT_TRUE(o->host);
@@ -41,7 +42,8 @@ TEST(Options, ConnectAndMatchmakerAddresses) {
 }
 
 TEST(Options, SimulationFlags) {
-    const auto o = parse({"--simulate-loss", "20", "--simulate-lag", "120", "--simulate-jitter", "15"});
+    const auto o =
+        parse({"--simulate-loss", "20", "--simulate-lag", "120", "--simulate-jitter", "15"});
     ASSERT_TRUE(o.has_value()) << o.error();
     ASSERT_TRUE(o->simulate.has_value());
     EXPECT_DOUBLE_EQ(o->simulate->loss, 0.20);
@@ -54,8 +56,8 @@ TEST(Options, SimulationFlags) {
 TEST(Options, Errors) {
     for (const auto& args : std::vector<std::vector<std::string_view>>{
              {"--bogus"},
-             {"--name"},                                // missing value
-             {"--name", ""},                            // empty name
+             {"--name"},                                 // missing value
+             {"--name", ""},                             // empty name
              {"--name", "a-name-that-is-far-too-long"},  // > 16
              {"--port", "70000"},
              {"--port", "abc"},
@@ -70,9 +72,9 @@ TEST(Options, Errors) {
 
 TEST(Options, UsageMentionsEveryFlag) {
     const auto text = usage();
-    for (const auto* flag : {"--headless", "--host", "--connect", "--matchmaker", "--name", "--port",
-                             "--password", "--max-players", "--simulate-loss", "--simulate-lag",
-                             "--simulate-jitter"}) {
+    for (const auto* flag :
+         {"--headless", "--host", "--connect", "--matchmaker", "--name", "--port", "--password",
+          "--max-players", "--simulate-loss", "--simulate-lag", "--simulate-jitter"}) {
         EXPECT_NE(text.find(flag), std::string::npos) << flag;
     }
 }

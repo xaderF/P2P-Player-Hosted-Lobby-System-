@@ -19,7 +19,7 @@
 namespace p2p::client {
 
 class ClientSession {
-public:
+  public:
     enum class State : std::uint8_t {
         Connecting,  ///< Transport handshake in progress.
         Joining,     ///< ConnectRequest sent; waiting for accept or reject.
@@ -46,7 +46,7 @@ public:
     [[nodiscard]] std::optional<std::uint8_t> player_id() const noexcept { return my_id_; }
     [[nodiscard]] std::vector<std::string> player_names() const;
 
-private:
+  private:
     void on_message(const protocol::Message& message, platform::TimePoint now);
     void end(std::string why, LogLine::Kind kind, platform::TimePoint now);
     void log(LogLine::Kind kind, std::string text) const;

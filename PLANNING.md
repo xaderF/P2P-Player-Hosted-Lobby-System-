@@ -243,31 +243,42 @@ Packet types `0x01`–`0x0F` belong to the transport. Application messages use `
 Reliable data, Hello, and KeepAlive ask for a prompt ack. Unreliable data doesn't: its acks ride along on whatever the peer sends next.
 
 ### Matchmaker messages (client ↔ matchmaker)
-| Type | Direction | Payload |
-|---|---|---|
-| `CREATE_LOBBY` | host → mm | name, max_players, has_password, password_hash |
-| `LOBBY_CREATED` | mm → host | lobby_id |
-| `LIST_LOBBIES` | client → mm | optional search string, page |
-| `LOBBY_LIST` | mm → client | [lobby_id, name, players/max, locked] |
-| `JOIN_LOBBY` | client → mm | lobby_id, password_hash |
-| `INTRODUCE` | mm → host and client | other peer's public IP:port, plus private IP:port for the same-LAN case |
-| `MM_HEARTBEAT` | host → mm | lobby_id, player_count (keeps the lobby listed and the NAT mapping alive) |
-| `RELAY` | either ↔ mm | wrapped peer packet (fallback path) |
-| `ERROR` | mm → any | code (lobby full, bad password, not found) |
+Sent connectionless (no handshake, no transport reliability). Each request carries a `request_id` that the reply echoes; the client retries every 500 ms, up to 6 attempts. Built in Phase 4 (`src/protocol/messages.hpp`).
+
+| Type | Code | Direction | Payload |
+|---|---|---|---|
+| `CREATE_LOBBY` | 0x10 | host → mm | request_id, name (≤ 32 B), max_players (2–4), password_hash, private ip:port |
+| `LOBBY_CREATED` | 0x11 | mm → host | request_id, lobby_id |
+| `LIST_LOBBIES` | 0x12 | client → mm | request_id, search (≤ 32 B, case-insensitive substring), page |
+| `LOBBY_LIST` | 0x13 | mm → client | request_id, page, page_count, ≤ 16 × [lobby_id, name, players, max, locked] |
+| `JOIN_LOBBY` | 0x14 | client → mm | request_id, lobby_id, password_hash, private ip:port |
+| `INTRODUCE` | 0x15 | mm → host and client | request_id, lobby_id, peer_is_host, peer public ip:port (as the matchmaker saw it), peer private ip:port |
+| `MM_HEARTBEAT` | 0x16 | host → mm | lobby_id, player_count (every 1 s; keeps the lobby listed and the NAT mapping alive) |
+| `CLOSE_LOBBY` | 0x17 | host → mm | lobby_id (sent twice; the 15 s expiry covers the rest) |
+| `MM_ERROR` | 0x18 | mm → any | request_id (0 = about a heartbeat), code (invalid request, not found, full, wrong password, server full) |
+| `RELAY` | — | either ↔ mm | wrapped peer packet (fallback path, Phase 5) |
 
 ### Peer messages (client ↔ host)
-| Type | Channel | Payload |
-|---|---|---|
-| `PUNCH` | unreliable | nonce (spammed from both sides until one is received) |
-| `CONNECT_REQ` / `CONNECT_ACK` | reliable | name, salt / assigned player_id, color |
-| `INPUT` | unreliable, sequenced | input_flags (u8: up/down/left/right), client_tick |
-| `SNAPSHOT` | unreliable, sequenced | host_tick, [player_id, x, y] (quantized to i16) |
-| `LOBBY_STATE` | reliable | full roster: ids, names, ready flags, host id, privacy |
-| `CHAT` | reliable | player_id, text (≤ 200 B) |
-| `SET_READY` | reliable | bool |
-| `KICK` | reliable | target player_id (host only, validated) |
-| `LEAVE` | reliable | reason |
-| `HOST_MIGRATE` | reliable | new_host_id, new host's address (stretch) |
+Sent over a transport connection. Rows with a code are built (Phases 3–4); the rest are planned.
+
+| Type | Code | Channel | Payload |
+|---|---|---|---|
+| `CONNECT_REQUEST` | 0x30 | reliable | protocol version, name (≤ 16 B), password_hash |
+| `CONNECT_ACCEPT` | 0x31 | reliable | your player_id, host's player_id |
+| `CONNECT_REJECT` | 0x32 | reliable | reason (lobby full, version mismatch, wrong password) |
+| `CHAT` | 0x33 | reliable | sender_id, sender_name, text (≤ 200 B). The host fills in the sender; clients can't speak as anyone else |
+| `PLAYER_JOINED` | 0x34 | reliable | player_id, name |
+| `PLAYER_LEFT` | 0x35 | reliable | player_id, reason |
+| `LEAVE` | 0x36 | reliable | reason (quit, host closed, timed out, kicked) |
+| `PUNCH` | — | unreliable | nonce (spammed from both sides until one is received) |
+| `INPUT` | — | unreliable, sequenced | input_flags (u8: up/down/left/right), client_tick |
+| `SNAPSHOT` | — | unreliable, sequenced | host_tick, [player_id, x, y] (quantized to i16) |
+| `LOBBY_STATE` | — | reliable | full roster: ids, names, ready flags, host id, privacy |
+| `SET_READY` | — | reliable | bool |
+| `KICK` | — | reliable | target player_id (host only, validated) |
+| `HOST_MIGRATE` | — | reliable | new_host_id, new host's address (stretch) |
+
+All text fields must be printable: bytes below 0x20 and 0x7F are rejected, so a peer can't send terminal escape sequences. A decoder accepts a payload only if every byte is consumed and every field is in range.
 
 ### NAT traversal flow
 1. The host sends `CREATE_LOBBY` from its game socket. The matchmaker records the source address as seen by `recvfrom`, which is the host's public IP:port.
@@ -326,21 +337,22 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 
 **Done when:** a test sends 1,000 reliable messages through `NetSim` at 30% loss with reordering, and every one arrives exactly once and in order. A timeout test with `FakeClock` passes. *(Done: `EndpointTest.ThousandReliableMessagesSurviveLossyReorderingNetwork` and `EndpointTest.SilentPeerTimesOutWithinFiveSeconds`. 121 tests pass on Apple Clang and GCC 15, in Debug and Release.)*
 
-### Phase 3: First slice, headless chat by direct IP
-- [ ] Protocol codec for `CONNECT_REQ`/`CONNECT_ACK`, `CHAT`, `LEAVE` (heartbeats already live in the transport)
-- [ ] `peer_client --headless --host --port N` and `peer_client --headless --connect IP:PORT`
-- [ ] Lines typed on stdin become chat messages; incoming chat goes to stdout
-- [ ] `--simulate-loss` / `--simulate-lag` flags connected to `NetSim`
+### Phase 3: First slice, headless chat by direct IP ✅
+- [x] Protocol codec for every matchmaker and peer message in §3 (`protocol/codec`), with strict validation (heartbeats already live in the transport)
+- [x] `peer_client --headless --host --port N` and `peer_client --headless --connect IP:PORT`
+- [x] `HostSession` (accept/reject, roster, host-attributed chat, join/leave notices) and `ClientSession`
+- [x] Lines typed on stdin become chat messages; incoming chat goes to stdout (`LineReader`)
+- [x] `--simulate-loss` / `--simulate-lag` / `--simulate-jitter` flags connected to `NetSim` (both directions)
 
-**Done when:** two terminals chat with `--simulate-loss 20`, and killing one makes the other report a timeout within 5 s.
+**Done when:** two terminals chat with `--simulate-loss 20`, and killing one makes the other report a timeout within 5 s. *(Done: `tests/e2e/run.sh direct` runs two real processes at 20% loss, checks that 5 messages arrive in order, then `kill -9`s one; the other reports "bob left (timed out)" after ~5 s. Also covered in-process by `DirectChatTest`.)*
 
-### Phase 4: Matchmaker and lobbies
-- [ ] `LobbyRegistry` with search, pagination, and expiry
-- [ ] `CREATE`/`LIST`/`JOIN`/`MM_HEARTBEAT` handling, with password check and capacity limit
-- [ ] `RateLimiter`, and `SignalPipe` for a clean shutdown
-- [ ] Client-side `MatchmakerClient` with retries; headless commands `/list`, `/create`, `/join`
+### Phase 4: Matchmaker and lobbies ✅
+- [x] `LobbyRegistry` with search, pagination, and expiry
+- [x] `CREATE`/`LIST`/`JOIN`/`MM_HEARTBEAT`/`CLOSE` handling, with password check and capacity limit
+- [x] `RateLimiter`, and `SignalPipe` for a clean shutdown
+- [x] Client-side `MatchmakerClient` with retries; headless commands `/list`, `/create`, `/join`, `/who`, `/leave`, `/quit`
 
-**Done when:** on localhost, a headless host creates a lobby, a second client lists it and joins, and both receive `INTRODUCE` and then chat.
+**Done when:** on localhost, a headless host creates a lobby, a second client lists it and joins, and both receive `INTRODUCE` and then chat. *(Done: `tests/e2e/run.sh lobby` does this with three real processes, then checks that the host leaving unlists the lobby and that the matchmaker exits cleanly on SIGINT. `LobbyFlowTest` covers the same flow in-process, plus passwords, expiry and retries at 25% loss. 188 tests pass on Apple Clang and GCC 15, in Debug and Release.)*
 
 ### Phase 5: NAT traversal and relay
 - [ ] `Puncher` that tries both public and private candidate addresses
@@ -431,3 +443,13 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-14 | No reliable retry limit; rely on the 5 s timeout | One liveness rule instead of two that could disagree |
 | 2026-12-14 | Buffer reads and writes use a sticky error flag instead of `std::expected` per field | Codecs check `ok()` once at the end; nothing ever touches memory out of bounds |
 | 2026-12-14 | raylib for the UI | A C API with minimal setup; Dear ImGui could be added later for debug panels |
+| 2026-12-14 | Matchmaker replies echo a `request_id` | Retries can't be confused with stale replies; one pending request per kind |
+| 2026-12-14 | `CREATE_LOBBY` is idempotent per host address | A retried create returns the same lobby instead of listing it twice |
+| 2026-12-14 | Rate-limited requests are dropped silently | Replying with an error would turn the matchmaker into a reflection amplifier for spoofed sources |
+| 2026-12-14 | `INTRODUCE` carries the address the matchmaker saw, not one the client claimed | A client can't point the host at a third party; the claimed private address is only a hint for the same-LAN case |
+| 2026-12-14 | Text must be printable; decoders reject control bytes | Chat is printed to terminals, so escape sequences from a peer would be an injection |
+| 2026-12-14 | Password is sent as an FNV-1a hash | Avoids putting plaintext on the wire, but is **not** security: the hash is replayable and brute-forceable. Real auth is out of scope |
+| 2026-12-14 | Host attributes chat (fills in sender id and name) and echoes it to everyone, including the sender | Clients can't impersonate each other, and everyone sees one order |
+| 2026-12-14 | `Endpoint::set_accept_incoming` toggles at runtime | One socket serves both the lobby browser (refuse connections) and hosting (accept them) |
+| 2026-12-14 | Matchmaker defaults to port 9000, hosts to 7777 | Both can run on one machine without flags |
+| 2026-12-14 | App logic is a library (`p2p_client_core`, `p2p_matchmaker_core`); `main()` only owns sockets and `poll()` | Whole multi-peer scenarios run in-process on a `FakeClock`; a 15 s expiry test takes milliseconds |

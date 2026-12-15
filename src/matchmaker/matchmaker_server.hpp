@@ -31,7 +31,7 @@ struct MatchmakerStats {
 };
 
 class MatchmakerServer {
-public:
+  public:
     using SendFn = std::function<void(const platform::Address&, const protocol::Message&)>;
     using LogFn = std::function<void(std::string_view)>;
 
@@ -47,7 +47,7 @@ public:
     [[nodiscard]] const LobbyRegistry& lobbies() const noexcept { return registry_; }
     [[nodiscard]] const MatchmakerStats& stats() const noexcept { return stats_; }
 
-private:
+  private:
     void on(const platform::Address& from, const protocol::CreateLobby& m, platform::TimePoint now);
     void on(const platform::Address& from, const protocol::ListLobbies& m);
     void on(const platform::Address& from, const protocol::JoinLobby& m);

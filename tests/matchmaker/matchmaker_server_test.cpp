@@ -23,9 +23,10 @@ constexpr Address kJoiner = Address::from_octets(198, 51, 100, 2, 50000);
 constexpr Address kJoinerLan = Address::from_octets(10, 0, 0, 5, 7777);
 
 class MatchmakerServerTest : public ::testing::Test {
-protected:
+  protected:
     explicit MatchmakerServerTest(MatchmakerConfig config = {})
-        : server{config, [this](const Address& to, const pr::Message& m) { sent.emplace_back(to, m); },
+        : server{config,
+                 [this](const Address& to, const pr::Message& m) { sent.emplace_back(to, m); },
                  nullptr, 99} {}
 
     void request(const Address& from, const pr::Message& m) {
@@ -47,8 +48,11 @@ protected:
 
     std::uint32_t create_lobby(std::string name = "test", std::uint32_t password = 0,
                                std::uint8_t max_players = 4) {
-        request(kHost, pr::CreateLobby{.request_id = 1, .name = std::move(name), .max_players = max_players,
-                                       .password_hash = password, .private_address = kHostLan});
+        request(kHost, pr::CreateLobby{.request_id = 1,
+                                       .name = std::move(name),
+                                       .max_players = max_players,
+                                       .password_hash = password,
+                                       .private_address = kHostLan});
         const auto created = sent_of<pr::LobbyCreated>();
         EXPECT_FALSE(created.empty());
         sent.clear();
@@ -72,8 +76,9 @@ TEST_F(MatchmakerServerTest, CreateRegistersLobbyAndEchoesRequestId) {
 TEST_F(MatchmakerServerTest, RetriedCreateReturnsTheSameLobby) {
     const auto id = create_lobby("friday");
     request(kHost, pr::CreateLobby{.request_id = 1, .name = "friday"});
-    ASSERT_EQ(sent_of<pr::LobbyCreated>().size(), 1U);
-    EXPECT_EQ(sent_of<pr::LobbyCreated>()[0].second.lobby_id, id);
+    const auto created = sent_of<pr::LobbyCreated>();
+    ASSERT_EQ(created.size(), 1U);
+    EXPECT_EQ(created.at(0).second.lobby_id, id);
     EXPECT_EQ(server.lobbies().size(), 1U);
 }
 
@@ -176,8 +181,9 @@ TEST_F(MatchmakerServerTest, GarbageAndServerToClientMessagesAreIgnored) {
 }
 
 class RateLimitedServerTest : public MatchmakerServerTest {
-protected:
-    RateLimitedServerTest() : MatchmakerServerTest{MatchmakerConfig{.rate = {.tokens_per_second = 1, .burst = 3}}} {}
+  protected:
+    RateLimitedServerTest()
+        : MatchmakerServerTest{MatchmakerConfig{.rate = {.tokens_per_second = 1, .burst = 3}}} {}
 };
 
 TEST_F(RateLimitedServerTest, FloodIsDroppedSilently) {
@@ -192,10 +198,12 @@ TEST_F(RateLimitedServerTest, FloodIsDroppedSilently) {
 TEST(MatchmakerServerCapacity, FullServerRefusesNewLobbies) {
     std::vector<pr::Message> replies;
     MatchmakerServer server{MatchmakerConfig{.max_lobbies = 1},
-                            [&](const Address&, const pr::Message& m) { replies.push_back(m); }, nullptr, 1};
+                            [&](const Address&, const pr::Message& m) { replies.push_back(m); },
+                            nullptr, 1};
     for (const std::uint16_t port : {std::uint16_t{1}, std::uint16_t{2}}) {
         const auto bytes = pr::encode(pr::CreateLobby{.name = "x"});
-        server.handle(Address::from_octets(1, 1, 1, 1, port), pr::type_of(pr::CreateLobby{}), *bytes, TimePoint{});
+        server.handle(Address::from_octets(1, 1, 1, 1, port), pr::type_of(pr::CreateLobby{}),
+                      *bytes, TimePoint{});
     }
     ASSERT_EQ(replies.size(), 2U);
     EXPECT_TRUE(std::holds_alternative<pr::LobbyCreated>(replies[0]));

@@ -84,5 +84,6 @@ set_tests_properties(cli.udp_echo.rejects_bad_args PROPERTIES WILL_FAIL TRUE)
 foreach(scenario IN ITEMS direct lobby)
     add_test(NAME e2e.${scenario}
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/e2e/run.sh" "${PROJECT_BINARY_DIR}" ${scenario})
-    set_tests_properties(e2e.${scenario} PROPERTIES TIMEOUT 60 PASS_REGULAR_EXPRESSION "^PASS")
+    set_tests_properties(e2e.${scenario} PROPERTIES TIMEOUT 60
+        PASS_REGULAR_EXPRESSION "PASS ${scenario}:" FAIL_REGULAR_EXPRESSION "FAIL:")
 endforeach()

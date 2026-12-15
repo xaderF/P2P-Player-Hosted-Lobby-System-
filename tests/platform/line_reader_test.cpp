@@ -13,7 +13,7 @@ namespace p2p::platform {
 namespace {
 
 class LineReaderTest : public ::testing::Test {
-protected:
+  protected:
     LineReaderTest() {
         std::array<int, 2> fds{};
         EXPECT_EQ(::pipe(fds.data()), 0);

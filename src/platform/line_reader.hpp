@@ -14,7 +14,7 @@
 namespace p2p::platform {
 
 class LineReader {
-public:
+  public:
     explicit LineReader(int fd) noexcept : fd_{fd} {}
 
     /// One read(); returns every complete line now available (without the
@@ -27,7 +27,7 @@ public:
 
     [[nodiscard]] int fd() const noexcept { return fd_; }
 
-private:
+  private:
     /// Lines longer than this are cut, so a stream without newlines cannot
     /// grow memory without bound.
     static constexpr std::size_t kMaxLine = 4096;
