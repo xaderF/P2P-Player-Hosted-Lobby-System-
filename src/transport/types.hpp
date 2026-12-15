@@ -1,0 +1,42 @@
+#pragma once
+
+// Vocabulary shared across the transport layer.
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "wire/header.hpp"
+
+namespace p2p::transport {
+
+enum class Channel : std::uint8_t {
+    Reliable,    ///< Ordered, delivered exactly once.
+    Unreliable,  ///< Sequenced: may be lost; never delivered older-than-newest.
+};
+
+/// Packet types owned by the transport itself. Application message types
+/// must be >= kFirstUserType so the two can never collide.
+enum class ControlType : std::uint8_t {
+    Hello = 0x01,       ///< Connection request; repeated until answered.
+    KeepAlive = 0x02,   ///< Carries acks; also the 1 s heartbeat.
+    Disconnect = 0x03,  ///< Polite goodbye (sent a few times, unreliably).
+};
+
+inline constexpr std::uint8_t kFirstUserType = 0x10;
+
+/// Bytes a reliable message adds after the header (its u16 message id).
+inline constexpr std::size_t kReliableOverhead = 2;
+
+/// Largest application payload on either channel.
+inline constexpr std::size_t kMaxPayloadSize =
+    wire::kMaxPacketSize - wire::kHeaderSize - kReliableOverhead;
+
+/// One application message handed up from a connection.
+struct Delivery {
+    Channel channel = Channel::Reliable;
+    std::uint8_t type = 0;
+    std::vector<std::byte> payload;
+};
+
+}  // namespace p2p::transport

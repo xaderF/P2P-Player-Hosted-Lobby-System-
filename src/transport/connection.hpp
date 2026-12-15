@@ -1,0 +1,177 @@
+#pragma once
+
+// All state for one remote peer: sequence numbers, acks, RTT, the reliable
+// send queue, the reliable receiver, heartbeats and timeouts.
+//
+// A Connection does no I/O and reads no clock. Callers pass in `now` and
+// incoming packets, and it emits outgoing packets through a SendFn. That
+// keeps it fully deterministic and testable without sockets.
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "platform/address.hpp"
+#include "platform/clock.hpp"
+#include "transport/ack_tracker.hpp"
+#include "transport/reliable_receiver.hpp"
+#include "transport/rtt.hpp"
+#include "transport/types.hpp"
+#include "wire/header.hpp"
+
+namespace p2p::transport {
+
+enum class ConnectionState : std::uint8_t {
+    Connecting,  ///< Sending Hello; nothing heard from the peer yet.
+    Connected,
+    Closed,
+};
+
+enum class CloseReason : std::uint8_t {
+    None,
+    ConnectTimeout,  ///< Never heard back while Connecting.
+    Timeout,         ///< Went silent for `timeout` while Connected.
+    RemoteClosed,    ///< Peer sent Disconnect.
+    LocalClosed,     ///< close() was called.
+};
+
+struct ConnectionConfig {
+    platform::Duration hello_interval = std::chrono::milliseconds{100};
+    platform::Duration heartbeat_interval = std::chrono::seconds{1};
+    platform::Duration timeout = std::chrono::seconds{5};
+    platform::Duration min_resend_interval = std::chrono::milliseconds{100};
+
+    /// Reliable messages sent but not yet acked. Kept at or below the
+    /// 33 packets one ack header can cover, so a single reply acks them all.
+    std::size_t max_reliable_in_flight = 32;
+
+    /// Reliable messages waiting (in flight or not yet sent).
+    std::size_t max_reliable_queue = 1024;
+};
+
+struct ConnectionStats {
+    std::uint64_t packets_sent = 0;
+    std::uint64_t packets_received = 0;
+    std::uint64_t reliable_sent = 0;      ///< First transmissions.
+    std::uint64_t reliable_resent = 0;    ///< Retransmissions.
+    std::uint64_t reliable_acked = 0;
+    std::uint64_t duplicates_dropped = 0; ///< Reliable messages already delivered.
+    std::uint64_t stale_dropped = 0;      ///< Unreliable packets older than the newest.
+};
+
+class Connection {
+public:
+    using SendFn = std::function<void(std::span<const std::byte>)>;
+
+    Connection(platform::Address peer, ConnectionState initial, const ConnectionConfig& config,
+               SendFn send, platform::TimePoint now);
+
+    Connection(const Connection&) = delete;
+    Connection& operator=(const Connection&) = delete;
+    Connection(Connection&&) = delete;
+    Connection& operator=(Connection&&) = delete;
+    ~Connection() = default;
+
+    // --- application side ---------------------------------------------------
+
+    /// Queues a reliable message; it goes out on the next update().
+    /// Allowed while Connecting. Returns false if the type is reserved, the
+    /// payload is too large, the queue is full, or the connection is closed.
+    bool queue_reliable(std::uint8_t type, std::span<const std::byte> payload);
+
+    /// Sends an unreliable message immediately. Returns false (and drops
+    /// it) unless Connected, or if the type/size is invalid.
+    bool send_unreliable(std::uint8_t type, std::span<const std::byte> payload,
+                         platform::TimePoint now);
+
+    /// Sends Disconnect a few times and closes with LocalClosed.
+    void close(platform::TimePoint now);
+
+    // --- transport side -----------------------------------------------------
+
+    /// Handles one incoming packet from this peer. Application messages
+    /// that become deliverable are appended to `out`.
+    void on_packet(const wire::PacketHeader& header, std::span<const std::byte> body,
+                   platform::TimePoint now, std::vector<Delivery>& out);
+
+    /// Sends hellos, resends, acks and heartbeats; detects timeouts.
+    /// Call every loop iteration.
+    void update(platform::TimePoint now);
+
+    // --- inspection ----------------------------------------------------------
+
+    [[nodiscard]] const platform::Address& peer() const noexcept { return peer_; }
+    [[nodiscard]] ConnectionState state() const noexcept { return state_; }
+    [[nodiscard]] CloseReason close_reason() const noexcept { return close_reason_; }
+    [[nodiscard]] platform::Duration rtt() const noexcept { return rtt_.smoothed(); }
+    [[nodiscard]] const ConnectionStats& stats() const noexcept { return stats_; }
+
+    /// Reliable messages not yet acked by the peer.
+    [[nodiscard]] std::size_t reliable_pending() const noexcept { return pending_.size(); }
+
+private:
+    struct SentPacket {
+        std::uint16_t seq = 0;
+        bool in_use = false;
+        bool acked = false;
+        platform::TimePoint sent_at{};
+        std::optional<std::uint16_t> message_id;
+    };
+
+    struct PendingReliable {
+        std::uint16_t id = 0;
+        std::uint8_t type = 0;
+        std::vector<std::byte> payload;
+        platform::TimePoint last_sent{};
+        std::uint32_t send_count = 0;
+        bool acked = false;
+    };
+
+    static constexpr std::size_t kSentHistory = 1024;
+    static constexpr int kDisconnectRepeats = 3;
+
+    void send_packet(std::uint8_t type, std::uint8_t flags,
+                     std::optional<std::uint16_t> message_id,
+                     std::span<const std::byte> payload, platform::TimePoint now);
+    void send_control(ControlType type, platform::TimePoint now);
+    void process_acks(const wire::PacketHeader& header, platform::TimePoint now);
+    void mark_reliable_acked(std::uint16_t id);
+    void send_due_reliables(platform::TimePoint now);
+    [[nodiscard]] platform::Duration resend_interval() const noexcept;
+    void close_with(CloseReason reason) noexcept;
+
+    platform::Address peer_;
+    ConnectionConfig config_;
+    SendFn send_;
+
+    ConnectionState state_;
+    CloseReason close_reason_ = CloseReason::None;
+    platform::TimePoint created_at_;
+    platform::TimePoint last_heard_;
+    std::optional<platform::TimePoint> last_sent_;
+
+    // Outgoing packets.
+    std::uint16_t next_seq_ = 0;
+    std::array<SentPacket, kSentHistory> sent_{};
+
+    // Incoming packets.
+    AckTracker received_;
+    bool ack_pending_ = false;  ///< Received something not yet acked back.
+    std::optional<std::uint16_t> last_unreliable_seq_;
+
+    // Reliable channel.
+    std::uint16_t next_message_id_ = 0;
+    std::deque<PendingReliable> pending_;  ///< Front = oldest unacked.
+    ReliableReceiver reliable_rx_;
+
+    RttEstimator rtt_;
+    ConnectionStats stats_;
+};
+
+}  // namespace p2p::transport

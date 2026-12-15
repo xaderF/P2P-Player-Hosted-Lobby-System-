@@ -1,0 +1,279 @@
+#include "transport/connection.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <utility>
+
+#include "wire/buffer.hpp"
+#include "wire/seq.hpp"
+
+namespace p2p::transport {
+
+namespace {
+
+bool valid_user_message(std::uint8_t type, std::span<const std::byte> payload) {
+    return type >= kFirstUserType && payload.size() <= kMaxPayloadSize;
+}
+
+}  // namespace
+
+Connection::Connection(platform::Address peer, ConnectionState initial,
+                       const ConnectionConfig& config, SendFn send, platform::TimePoint now)
+    : peer_{peer},
+      config_{config},
+      send_{std::move(send)},
+      state_{initial},
+      created_at_{now},
+      last_heard_{now} {
+    // The receiver can only buffer kWindow messages ahead, so never have
+    // more than that in flight.
+    config_.max_reliable_in_flight =
+        std::min<std::size_t>(config_.max_reliable_in_flight, ReliableReceiver::kWindow);
+}
+
+// ---------------------------------------------------------------------------
+// Application side
+// ---------------------------------------------------------------------------
+
+bool Connection::queue_reliable(std::uint8_t type, std::span<const std::byte> payload) {
+    if (state_ == ConnectionState::Closed || !valid_user_message(type, payload) ||
+        pending_.size() >= config_.max_reliable_queue) {
+        return false;
+    }
+    pending_.push_back(PendingReliable{
+        .id = next_message_id_++,
+        .type = type,
+        .payload = {payload.begin(), payload.end()},
+    });
+    return true;
+}
+
+bool Connection::send_unreliable(std::uint8_t type, std::span<const std::byte> payload,
+                                 platform::TimePoint now) {
+    if (state_ != ConnectionState::Connected || !valid_user_message(type, payload)) {
+        return false;
+    }
+    send_packet(type, 0, std::nullopt, payload, now);
+    return true;
+}
+
+void Connection::close(platform::TimePoint now) {
+    if (state_ == ConnectionState::Closed) {
+        return;
+    }
+    // Disconnect is unreliable (we are not waiting around for an ack), so
+    // send a few copies. If all are lost the peer times out instead.
+    for (int i = 0; i < kDisconnectRepeats; ++i) {
+        send_control(ControlType::Disconnect, now);
+    }
+    close_with(CloseReason::LocalClosed);
+}
+
+// ---------------------------------------------------------------------------
+// Transport side
+// ---------------------------------------------------------------------------
+
+void Connection::on_packet(const wire::PacketHeader& header, std::span<const std::byte> body,
+                           platform::TimePoint now, std::vector<Delivery>& out) {
+    if (state_ == ConnectionState::Closed) {
+        return;
+    }
+
+    ++stats_.packets_received;
+    last_heard_ = now;
+    received_.record(header.seq);
+    ack_pending_ = true;
+
+    if (header.has(wire::flag::kHasAck)) {
+        process_acks(header, now);
+    }
+
+    // Hearing anything at all from the peer completes the handshake.
+    if (state_ == ConnectionState::Connecting) {
+        state_ = ConnectionState::Connected;
+    }
+
+    if (header.type < kFirstUserType) {
+        if (header.type == std::to_underlying(ControlType::Disconnect)) {
+            close_with(CloseReason::RemoteClosed);
+        }
+        // Hello and KeepAlive carry nothing beyond the header's acks.
+        return;
+    }
+
+    if (header.has(wire::flag::kReliable)) {
+        wire::BufferReader reader{body};
+        const std::uint16_t id = reader.read_u16();
+        const auto payload = reader.read_remaining();
+        if (!reader.ok()) {
+            return;  // truncated: no message id
+        }
+        if (reliable_rx_.receive(id, header.type, payload, out) ==
+            ReliableReceiver::Result::Duplicate) {
+            ++stats_.duplicates_dropped;
+        }
+        return;
+    }
+
+    // Unreliable, sequenced: drop anything not newer than the newest seen.
+    if (last_unreliable_seq_ && !wire::seq_greater_than(header.seq, *last_unreliable_seq_)) {
+        ++stats_.stale_dropped;
+        return;
+    }
+    last_unreliable_seq_ = header.seq;
+    out.push_back(Delivery{Channel::Unreliable, header.type, {body.begin(), body.end()}});
+}
+
+void Connection::update(platform::TimePoint now) {
+    switch (state_) {
+        case ConnectionState::Closed:
+            return;
+
+        case ConnectionState::Connecting:
+            if (now - created_at_ >= config_.timeout) {
+                close_with(CloseReason::ConnectTimeout);
+                return;
+            }
+            if (!last_sent_ || now - *last_sent_ >= config_.hello_interval) {
+                send_control(ControlType::Hello, now);
+            }
+            return;
+
+        case ConnectionState::Connected:
+            if (now - last_heard_ >= config_.timeout) {
+                close_with(CloseReason::Timeout);
+                return;
+            }
+            send_due_reliables(now);
+            // Any packet above already carried our acks. If none went out,
+            // acknowledge explicitly, or send a heartbeat if we've been quiet.
+            if (ack_pending_ || !last_sent_ || now - *last_sent_ >= config_.heartbeat_interval) {
+                send_control(ControlType::KeepAlive, now);
+            }
+            return;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Internals
+// ---------------------------------------------------------------------------
+
+void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
+                             std::optional<std::uint16_t> message_id,
+                             std::span<const std::byte> payload, platform::TimePoint now) {
+    if (received_.any()) {
+        flags |= wire::flag::kHasAck;
+    }
+    if (message_id) {
+        flags |= wire::flag::kReliable;
+    }
+
+    const wire::PacketHeader header{
+        .type = type,
+        .flags = flags,
+        .seq = next_seq_,
+        .ack = received_.ack(),
+        .ack_bits = received_.ack_bits(),
+    };
+
+    std::array<std::byte, wire::kMaxPacketSize> buffer{};
+    wire::BufferWriter writer{buffer};
+    wire::write_header(writer, header);
+    if (message_id) {
+        writer.write_u16(*message_id);
+    }
+    writer.write_bytes(payload);
+    assert(writer.ok() && "payload size is validated before reaching send_packet");
+
+    sent_.at(next_seq_ % kSentHistory) = SentPacket{
+        .seq = next_seq_,
+        .in_use = true,
+        .acked = false,
+        .sent_at = now,
+        .message_id = message_id,
+    };
+    ++next_seq_;
+    last_sent_ = now;
+    ack_pending_ = false;
+    ++stats_.packets_sent;
+
+    send_(writer.written());
+}
+
+void Connection::send_control(ControlType type, platform::TimePoint now) {
+    send_packet(std::to_underlying(type), 0, std::nullopt, {}, now);
+}
+
+void Connection::process_acks(const wire::PacketHeader& header, platform::TimePoint now) {
+    // Bit 0 of the walk is `ack` itself; bit i (i >= 1) is ack_bits bit i-1.
+    for (unsigned i = 0; i <= 32; ++i) {
+        if (i > 0 && (header.ack_bits & (1U << (i - 1U))) == 0) {
+            continue;
+        }
+        const auto seq = static_cast<std::uint16_t>(header.ack - i);
+        SentPacket& sent = sent_.at(seq % kSentHistory);
+        if (!sent.in_use || sent.seq != seq || sent.acked) {
+            continue;
+        }
+        sent.acked = true;
+        rtt_.add_sample(now - sent.sent_at);
+        if (sent.message_id) {
+            mark_reliable_acked(*sent.message_id);
+        }
+    }
+}
+
+void Connection::mark_reliable_acked(std::uint16_t id) {
+    if (pending_.empty()) {
+        return;
+    }
+    // pending_ holds consecutive ids starting at the front, so the message
+    // sits at a fixed offset from the front.
+    const std::size_t index = static_cast<std::uint16_t>(id - pending_.front().id);
+    if (index >= pending_.size() || pending_[index].id != id || pending_[index].acked) {
+        return;
+    }
+    pending_[index].acked = true;
+    ++stats_.reliable_acked;
+    while (!pending_.empty() && pending_.front().acked) {
+        pending_.pop_front();
+    }
+}
+
+void Connection::send_due_reliables(platform::TimePoint now) {
+    const auto resend_after = resend_interval();
+    const std::size_t window = std::min(config_.max_reliable_in_flight, pending_.size());
+    for (std::size_t i = 0; i < window; ++i) {
+        PendingReliable& msg = pending_[i];
+        if (msg.acked) {
+            continue;
+        }
+        if (msg.send_count > 0 && now - msg.last_sent < resend_after) {
+            continue;
+        }
+        // Each transmission gets a fresh packet seq; the message id stays
+        // the same so the receiver can de-duplicate.
+        send_packet(msg.type, 0, msg.id, msg.payload, now);
+        if (msg.send_count == 0) {
+            ++stats_.reliable_sent;
+        } else {
+            ++stats_.reliable_resent;
+        }
+        msg.last_sent = now;
+        ++msg.send_count;
+    }
+}
+
+platform::Duration Connection::resend_interval() const noexcept {
+    // 1.5 × RTT leaves headroom for jitter; the floor avoids hammering the
+    // peer on very fast links.
+    const auto scaled = rtt_.smoothed() * 3 / 2;
+    return std::max(scaled, config_.min_resend_interval);
+}
+
+void Connection::close_with(CloseReason reason) noexcept {
+    state_ = ConnectionState::Closed;
+    close_reason_ = reason;
+}
+
+}  // namespace p2p::transport

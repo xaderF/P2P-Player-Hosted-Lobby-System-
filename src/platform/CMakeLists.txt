@@ -1,5 +1,9 @@
 add_library(p2p_platform STATIC
-    layer.cpp)
+    address.cpp
+    clock.cpp
+    fd.cpp
+    poller.cpp
+    udp_socket.cpp)
 
 target_include_directories(p2p_platform PUBLIC "${PROJECT_SOURCE_DIR}/src")
 p2p_target_defaults(p2p_platform)

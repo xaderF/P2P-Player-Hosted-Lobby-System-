@@ -1,0 +1,119 @@
+#pragma once
+
+// One local UDP endpoint and all of its connections.
+//
+// Endpoint routes incoming packets to the right Connection, accepts new
+// peers (when allowed), sends connectionless packets (matchmaker traffic,
+// hole-punch probes), and turns everything that happens into a flat list of
+// Events for the application to drain each loop iteration.
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <unordered_map>
+#include <variant>
+#include <vector>
+
+#include "platform/address.hpp"
+#include "platform/clock.hpp"
+#include "transport/connection.hpp"
+#include "transport/packet_io.hpp"
+#include "transport/types.hpp"
+
+namespace p2p::transport {
+
+namespace event {
+
+struct Connected {
+    platform::Address peer;
+};
+
+struct Disconnected {
+    platform::Address peer;
+    CloseReason reason = CloseReason::None;
+};
+
+/// A message on a connection.
+struct Message {
+    platform::Address from;
+    Channel channel = Channel::Reliable;
+    std::uint8_t type = 0;
+    std::vector<std::byte> payload;
+};
+
+/// A connectionless packet (e.g. from the matchmaker).
+struct RawPacket {
+    platform::Address from;
+    std::uint8_t type = 0;
+    std::vector<std::byte> payload;
+};
+
+}  // namespace event
+
+using Event = std::variant<event::Connected, event::Disconnected, event::Message, event::RawPacket>;
+
+struct EndpointConfig {
+    /// Accept Hello from unknown peers (true on a lobby host).
+    bool accept_incoming = false;
+    std::size_t max_connections = 8;
+    ConnectionConfig connection;
+};
+
+struct EndpointStats {
+    std::uint64_t invalid_packets = 0;   ///< Too short or bad magic.
+    std::uint64_t unknown_senders = 0;   ///< Not connected and not an acceptable Hello.
+    std::uint64_t oversize_packets = 0;  ///< Larger than kMaxPacketSize.
+};
+
+class Endpoint {
+public:
+    /// `io` must outlive the Endpoint.
+    explicit Endpoint(PacketIo& io, EndpointConfig config = {});
+
+    /// Starts connecting to `peer`. Emits Connected or Disconnected{ConnectTimeout}
+    /// later. Returns false if already connected or at capacity.
+    bool connect(const platform::Address& peer, platform::TimePoint now);
+
+    /// Closes the connection politely. No Disconnected event is emitted for
+    /// a local disconnect.
+    void disconnect(const platform::Address& peer, platform::TimePoint now);
+
+    /// Sends an application message. Reliable messages are queued and go out
+    /// on the next update(); unreliable ones go out now. Returns false if
+    /// there is no such connection or the message was rejected.
+    bool send(const platform::Address& peer, Channel channel, std::uint8_t type,
+              std::span<const std::byte> payload, platform::TimePoint now);
+
+    /// Sends one connectionless packet (no acks, no retries).
+    bool send_raw(const platform::Address& to, std::uint8_t type,
+                  std::span<const std::byte> payload);
+
+    /// Reads every waiting packet and dispatches it.
+    void receive_all(platform::TimePoint now);
+
+    /// Drives every connection (resends, acks, heartbeats, timeouts) and
+    /// flushes the PacketIo.
+    void update(platform::TimePoint now);
+
+    /// Returns and clears the events produced since the last call.
+    [[nodiscard]] std::vector<Event> drain_events();
+
+    /// nullptr if there is no connection to `peer`.
+    [[nodiscard]] const Connection* connection(const platform::Address& peer) const;
+    [[nodiscard]] std::size_t connection_count() const noexcept { return connections_.size(); }
+    [[nodiscard]] const EndpointStats& stats() const noexcept { return stats_; }
+
+private:
+    Connection& add_connection(const platform::Address& peer, ConnectionState initial,
+                               platform::TimePoint now);
+
+    PacketIo& io_;
+    EndpointConfig config_;
+    std::unordered_map<platform::Address, std::unique_ptr<Connection>> connections_;
+    std::vector<Event> events_;
+    std::vector<Delivery> deliveries_;  // scratch, reused across packets
+    EndpointStats stats_;
+};
+
+}  // namespace p2p::transport

@@ -3,7 +3,8 @@ include(FetchContent)
 FetchContent_Declare(googletest
     URL https://github.com/google/googletest/releases/download/v1.15.2/googletest-1.15.2.tar.gz
     URL_HASH SHA256=7b42b4d6ed48810c5362c265a17faebe90dc2373c885e5216439d37927f02926
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SYSTEM)  # treat gtest headers as system headers: our -Werror flags don't apply to them
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
@@ -14,12 +15,25 @@ include(GoogleTest)
 # Unit tests: one file per module, one test binary.
 # ---------------------------------------------------------------------------
 add_executable(p2p_tests
-    platform_test.cpp
-    wire_test.cpp
-    transport_test.cpp
+    platform/address_test.cpp
+    platform/clock_test.cpp
+    platform/fd_test.cpp
+    platform/udp_socket_test.cpp
+    platform/version_test.cpp
+    wire/buffer_test.cpp
+    wire/header_test.cpp
+    wire/seq_test.cpp
+    transport/ack_tracker_test.cpp
+    transport/connection_test.cpp
+    transport/endpoint_test.cpp
+    transport/net_sim_test.cpp
+    transport/reliable_receiver_test.cpp
+    transport/rtt_test.cpp
+    transport/socket_endpoint_test.cpp
     protocol_test.cpp)
 
-target_link_libraries(p2p_tests PRIVATE p2p_protocol GTest::gtest_main)
+target_include_directories(p2p_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(p2p_tests PRIVATE p2p_protocol GTest::gmock GTest::gtest_main)
 p2p_target_defaults(p2p_tests)
 gtest_discover_tests(p2p_tests)
 
