@@ -4,11 +4,11 @@ Working document for design decisions, the protocol spec, milestones, and open q
 
 ---
 
-## 1. Language decision: C++20
+## 1. Language decision: C++ (C++23 mode)
 
 **Options considered:** C, C++20, Rust, Go.
 
-**Chosen: C++20, using raw POSIX sockets.**
+**Chosen: C++20, using raw POSIX sockets.** The build compiles in C++23 mode so `std::expected` is available; see the decision log.
 
 | | C | C++20 | Rust | Go |
 |---|---|---|---|---|
@@ -26,7 +26,7 @@ Reasoning:
 
 **Ground rules to keep it "low-level":**
 - No ENet, asio, or Boost.Asio. Plain sockets plus `poll()`.
-- No exceptions on the hot path. Use `std::expected` (C++23, or `tl::expected`) or error codes for I/O results.
+- No exceptions on the hot path. Use `std::expected` or error codes for I/O results.
 - Wrap file descriptors in a small RAII `Socket`/`Fd` class. Don't hide the syscalls behind deep abstractions.
 - Explicit byte-level serialization with a `BufferWriter`/`BufferReader`. No `memcpy` of structs onto the wire, because of padding and endianness.
 
@@ -288,12 +288,13 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 10 | Stretch goals | open-ended |
 
 ### Phase 0: Skeleton
-- [ ] CMake project with the four libraries and three executables (all stubs)
-- [ ] GoogleTest through `FetchContent`, with one passing test
-- [ ] GitHub Actions: build and test on Ubuntu and macOS
-- [ ] Warnings as errors; ASan/UBSan in debug builds; `.clang-format`; `.clang-tidy`
+- [x] CMake project with the four libraries and three executables (all stubs)
+- [x] GoogleTest through `FetchContent`; smoke tests for each library plus CLI tests for each executable (21 tests)
+- [x] GitHub Actions: build and test on Ubuntu (GCC 14) and macOS (Apple Clang), in Debug and Release, plus a clang-format check
+- [x] Warnings as errors; ASan/UBSan in debug builds; `.clang-format`; `.clang-tidy` (config only, not enforced in CI yet)
+- [x] `CMakePresets.json` (`debug`, `release`)
 
-**Done when:** CI passes on an empty project.
+**Done when:** CI passes on an empty project. *(Passes locally on macOS in Debug and Release. CI hasn't run yet because nothing has been pushed.)*
 
 ### Phase 1: Platform + wire format
 - [ ] `Fd`, `UdpSocket`, `Address`, `Poller`, `Clock`/`FakeClock`
@@ -394,7 +395,7 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 ## 7. Open questions
 - [ ] VPS for the matchmaker: which free or cheap provider supports inbound UDP? (Fly.io does. Render's free tier is HTTP-only, so it's probably out.)
 - [ ] Should the matchmaker also speak a tiny HTTP endpoint (`/lobbies`) for a web status page? It would be good for the demo, but it's extra scope.
-- [ ] Is `std::expected` available on the target compilers (Apple Clang version)? If not, vendor `tl::expected`.
+- [x] ~~Is `std::expected` available on the target compilers?~~ Yes, in C++23 mode on Apple Clang 16 and GCC 14. It isn't available in C++20 mode, so the build uses C++23.
 - [ ] Password handling: is hashing with a lobby-specific salt enough for the demo?
 
 ---
@@ -407,4 +408,6 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-14 | Added an `ack` field to the header | A bitfield needs a base sequence number |
 | 2026-12-14 | Layered architecture; pure `Simulation`; injected `Clock` | Lets most of the code be tested without sockets or sleeps |
 | 2026-12-14 | Matchmaker traffic is connectionless, and clients retry | Keeps the matchmaker stateless per client |
+| 2026-12-14 | Compile as C++23 | `std::expected` needs it; no extra dependency |
+| 2026-12-14 | raylib fetched in Phase 6, not Phase 0 | Keeps CI fast until the UI exists |
 | 2026-12-14 | raylib for the UI | A C API with minimal setup; Dear ImGui could be added later for debug panels |

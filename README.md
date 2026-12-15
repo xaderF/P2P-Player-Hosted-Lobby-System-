@@ -2,7 +2,7 @@
 
 > 🚧 **Under construction.** This README describes the planned scope. Nothing below is working yet, and checkboxes will be ticked as features are built. Progress and design notes live in [`PLANNING.md`](PLANNING.md).
 
-A from-scratch peer-to-peer multiplayer lobby system written in **C++20 on raw BSD sockets**. No game engine, no networking library: just UDP, a small binary protocol, and a lightweight matchmaking server that helps two players on different home networks find each other and connect directly.
+A from-scratch peer-to-peer multiplayer lobby system written in **C++23 on raw BSD sockets**. No game engine, no networking library: just UDP, a small binary protocol, and a lightweight matchmaking server that helps two players on different home networks find each other and connect directly.
 
 The "game" is deliberately tiny: up to 4 colored squares moving around a shared 2D room, with chat, ready-up, and host controls. The point is the networking underneath it.
 
@@ -98,7 +98,7 @@ Two executables:
 
 | Layer | Choice |
 |---|---|
-| Language | C++20 |
+| Language | C++23 (C++20 plus `std::expected`) |
 | Networking | POSIX/BSD sockets (`socket`, `sendto`, `recvfrom`, `poll`), no networking library |
 | UI | raylib |
 | Build | CMake |
@@ -109,12 +109,21 @@ Two executables:
 
 ## Building and running
 
-🚧 Not available yet. The commands will look roughly like this:
+Requires CMake 3.25+, Ninja, and a C++23 compiler (Apple Clang 16+, GCC 14+, or Clang 17+).
 
 ```bash
-cmake -S . -B build && cmake --build build
-./build/matchmaker --port 7777
-./build/peer_client --matchmaker <host>:7777 --name alice
+cmake --preset debug             # Debug build with AddressSanitizer + UBSan
+cmake --build --preset debug
+ctest --preset debug             # unit tests + CLI smoke tests
+```
+
+Use `release` in place of `debug` for an optimized build. Binaries end up in `build/<preset>/src/...`.
+
+🚧 The executables are Phase 0 stubs for now: only `--help` and `--version` work. Usage will eventually look like this:
+
+```bash
+./build/release/src/matchmaker/matchmaker --port 7777
+./build/release/src/client/peer_client --matchmaker <host>:7777 --name alice
 ```
 
 ---
