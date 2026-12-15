@@ -126,8 +126,7 @@ std::string BufferReader::read_string() {
         return {};
     }
     std::string out(in.size(), '\0');
-    std::ranges::transform(in, out.begin(),
-                           [](std::byte b) { return std::to_integer<char>(b); });
+    std::ranges::transform(in, out.begin(), [](std::byte b) { return std::to_integer<char>(b); });
     return out;
 }
 

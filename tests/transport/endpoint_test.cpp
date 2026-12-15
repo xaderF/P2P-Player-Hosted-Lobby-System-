@@ -32,7 +32,8 @@ struct Peer {
         if (sim) {
             netsim = std::make_unique<NetSim>(io, *sim);
         }
-        endpoint = std::make_unique<Endpoint>(netsim ? static_cast<PacketIo&>(*netsim) : io, config);
+        endpoint =
+            std::make_unique<Endpoint>(netsim ? static_cast<PacketIo&>(*netsim) : io, config);
     }
 
     void step(platform::TimePoint now) {
@@ -62,7 +63,7 @@ struct Peer {
 };
 
 class EndpointTest : public ::testing::Test {
-protected:
+  protected:
     static EndpointConfig host_config() {
         EndpointConfig c;
         c.accept_incoming = true;
@@ -70,8 +71,7 @@ protected:
     }
 
     /// Advances time in `step` increments, stepping every peer each tick.
-    void run(std::vector<Peer*> peers, platform::Duration duration,
-             platform::Duration step = 5ms) {
+    void run(std::vector<Peer*> peers, platform::Duration duration, platform::Duration step = 5ms) {
         const auto end = clock.now() + duration;
         while (clock.now() < end) {
             clock.advance(step);
@@ -164,9 +164,11 @@ TEST_F(EndpointTest, MessagesFlowBothWaysOnBothChannels) {
     client.endpoint->connect(host_addr, clock.now());
     run({&host, &client}, 50ms);
 
-    client.endpoint->send(host_addr, Channel::Reliable, kChat, test::bytes_of("hello host"), clock.now());
+    client.endpoint->send(host_addr, Channel::Reliable, kChat, test::bytes_of("hello host"),
+                          clock.now());
     client.endpoint->send(host_addr, Channel::Unreliable, kMove, test::bytes({1, 2}), clock.now());
-    host.endpoint->send(client_addr, Channel::Reliable, kChat, test::bytes_of("hello client"), clock.now());
+    host.endpoint->send(client_addr, Channel::Reliable, kChat, test::bytes_of("hello client"),
+                        clock.now());
     run({&host, &client}, 50ms);
 
     const auto at_host = host.events_of<event::Message>();
@@ -278,9 +280,12 @@ TEST_F(EndpointTest, HeartbeatsKeepAnIdleConnectionAlive) {
 
 TEST_F(EndpointTest, ThousandReliableMessagesSurviveLossyReorderingNetwork) {
     // 30% loss each way, 20 ± 15 ms latency (reorders), 5% duplicates.
-    const NetSimConfig bad_wifi{
-        .loss = 0.30, .latency = 20ms, .jitter = 15ms, .duplicate = 0.05,
-        .outgoing = true, .incoming = false};
+    const NetSimConfig bad_wifi{.loss = 0.30,
+                                .latency = 20ms,
+                                .jitter = 15ms,
+                                .duplicate = 0.05,
+                                .outgoing = true,
+                                .incoming = false};
     auto host_sim = bad_wifi;
     host_sim.seed = 1;
     auto client_sim = bad_wifi;
@@ -290,15 +295,16 @@ TEST_F(EndpointTest, ThousandReliableMessagesSurviveLossyReorderingNetwork) {
     Peer client{net, client_addr, {}, client_sim};
 
     client.endpoint->connect(host_addr, clock.now());
-    ASSERT_TRUE(run_until({&host, &client},
-                          [&] { return !client.events_of<event::Connected>().empty(); }, 5s));
+    ASSERT_TRUE(run_until(
+        {&host, &client}, [&] { return !client.events_of<event::Connected>().empty(); }, 5s));
 
     constexpr std::uint32_t kCount = 1000;
     for (std::uint32_t i = 0; i < kCount; ++i) {
         std::array<std::byte, 4> payload{};
         wire::BufferWriter w{payload};
         w.write_u32(i);
-        ASSERT_TRUE(client.endpoint->send(host_addr, Channel::Reliable, kChat, w.written(), clock.now()));
+        ASSERT_TRUE(
+            client.endpoint->send(host_addr, Channel::Reliable, kChat, w.written(), clock.now()));
     }
 
     const bool all_arrived = run_until(

@@ -45,7 +45,8 @@ bool Endpoint::send_raw(const platform::Address& to, std::uint8_t type,
     }
     std::array<std::byte, wire::kMaxPacketSize> buffer{};
     wire::BufferWriter writer{buffer};
-    wire::write_header(writer, wire::PacketHeader{.type = type, .flags = wire::flag::kConnectionless});
+    wire::write_header(writer,
+                       wire::PacketHeader{.type = type, .flags = wire::flag::kConnectionless});
     writer.write_bytes(payload);
     io_.send(to, writer.written());
     return true;
@@ -72,7 +73,8 @@ void Endpoint::receive_all(platform::TimePoint now) {
         const auto body = reader.read_remaining();
 
         if (header->has(wire::flag::kConnectionless)) {
-            events_.emplace_back(event::RawPacket{got->from, header->type, {body.begin(), body.end()}});
+            events_.emplace_back(
+                event::RawPacket{got->from, header->type, {body.begin(), body.end()}});
             continue;
         }
 
@@ -101,7 +103,8 @@ void Endpoint::receive_all(platform::TimePoint now) {
             events_.emplace_back(event::Connected{got->from});
         }
         for (auto& d : deliveries_) {
-            events_.emplace_back(event::Message{got->from, d.channel, d.type, std::move(d.payload)});
+            events_.emplace_back(
+                event::Message{got->from, d.channel, d.type, std::move(d.payload)});
         }
         if (after == ConnectionState::Closed) {
             events_.emplace_back(event::Disconnected{got->from, conn.close_reason()});
@@ -136,7 +139,8 @@ const Connection* Endpoint::connection(const platform::Address& peer) const {
 Connection& Endpoint::add_connection(const platform::Address& peer, ConnectionState initial,
                                      platform::TimePoint now) {
     auto send = [this, peer](std::span<const std::byte> data) { io_.send(peer, data); };
-    auto conn = std::make_unique<Connection>(peer, initial, config_.connection, std::move(send), now);
+    auto conn =
+        std::make_unique<Connection>(peer, initial, config_.connection, std::move(send), now);
     auto& ref = *conn;
     connections_.emplace(peer, std::move(conn));
     return ref;

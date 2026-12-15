@@ -55,8 +55,8 @@ Two executables:
 ## Scope
 
 ### MVP
-- [ ] **Binary protocol**: fixed packet header, explicit serialization (no JSON on the wire)
-- [ ] **Reliable-over-UDP**: reliable channel for lobby events (join, leave, chat, kick, ready), unreliable sequenced channel for movement
+- [x] **Binary protocol**: fixed packet header, explicit serialization (no JSON on the wire)
+- [x] **Reliable-over-UDP**: reliable channel for lobby events (join, leave, chat, kick, ready), unreliable sequenced channel for movement
 - [ ] **Lobby browser**: host a named lobby (public or password-protected), list and search open lobbies
 - [ ] **NAT traversal**: UDP hole punching between two different home networks, with relay through the matchmaker when punching fails (symmetric NAT)
 - [ ] **Host authority**: fixed 20 Hz tick, input → simulate → snapshot, host validates actions
@@ -119,7 +119,14 @@ ctest --preset debug             # unit tests + CLI smoke tests
 
 Use `release` in place of `debug` for an optimized build. Binaries end up in `build/<preset>/src/...`.
 
-🚧 The executables are Phase 0 stubs for now: only `--help` and `--version` work. Usage will eventually look like this:
+To see the wire format working, run the Phase 1 dev tool in two terminals:
+
+```bash
+./build/debug/src/tools/udp_echo/udp_echo serve 9000
+./build/debug/src/tools/udp_echo/udp_echo send 127.0.0.1:9000 "hello" 5
+```
+
+🚧 The networking core (sockets, wire format, reliable UDP, network simulator) is built and tested, but the apps are still stubs: only `--help` and `--version` work. Usage will eventually look like this:
 
 ```bash
 ./build/release/src/matchmaker/matchmaker --port 7777

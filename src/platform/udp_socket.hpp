@@ -20,7 +20,7 @@ struct ReceivedFrom {
 };
 
 class UdpSocket {
-public:
+  public:
     /// Creates a non-blocking, close-on-exec UDP socket bound to `local`.
     /// Use port 0 to let the OS pick a free port (see local_address()).
     static std::expected<UdpSocket, std::error_code> bind(const Address& local);
@@ -40,7 +40,7 @@ public:
 
     [[nodiscard]] int fd() const noexcept { return fd_.get(); }
 
-private:
+  private:
     explicit UdpSocket(Fd fd) noexcept : fd_{std::move(fd)} {}
 
     Fd fd_;

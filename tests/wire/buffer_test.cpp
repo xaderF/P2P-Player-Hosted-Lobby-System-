@@ -25,8 +25,7 @@ TEST(BufferWriter, WritesBigEndian) {
     ASSERT_TRUE(w.ok());
     EXPECT_EQ(w.size(), 11U);
     EXPECT_EQ(w.remaining(), 0U);
-    const auto expected =
-        bytes({0xAB, 0x12, 0x34, 0xDE, 0xAD, 0xBE, 0xEF, 0xFF, 0xFE, 0x01, 0x02});
+    const auto expected = bytes({0xAB, 0x12, 0x34, 0xDE, 0xAD, 0xBE, 0xEF, 0xFF, 0xFE, 0x01, 0x02});
     EXPECT_TRUE(std::ranges::equal(w.written(), expected));
 }
 
@@ -54,7 +53,7 @@ TEST(BufferWriter, FailureIsSticky) {
     BufferWriter fresh{buf};
     fresh.write_u8(9);
     fresh.write_bytes(std::array<std::byte, 10>{});  // fails
-    fresh.write_u8(1);  // would fit, but the buffer already failed
+    fresh.write_u8(1);                               // would fit, but the buffer already failed
     EXPECT_FALSE(fresh.ok());
     EXPECT_EQ(fresh.size(), 1U);
 }

@@ -78,7 +78,8 @@ TEST(SocketEndpoint, ConnectAndChatOverLoopback) {
     ASSERT_TRUE(client.endpoint.connect(host.address(), clock.now()));
     ASSERT_TRUE(loop_until(host, client, [&] { return has_connected(client); }, 2000ms));
 
-    client.endpoint.send(host.address(), Channel::Reliable, kChat, test::bytes_of("ping"), clock.now());
+    client.endpoint.send(host.address(), Channel::Reliable, kChat, test::bytes_of("ping"),
+                         clock.now());
     ASSERT_TRUE(loop_until(host, client, [&] { return count_messages(host) == 1; }, 2000ms));
 
     const auto& msg = std::get<event::Message>(host.events.back());
@@ -87,7 +88,8 @@ TEST(SocketEndpoint, ConnectAndChatOverLoopback) {
 }
 
 TEST(SocketEndpoint, ReliableDeliveryUnderSimulatedLossOnRealSockets) {
-    const NetSimConfig lossy{.loss = 0.2, .latency = 5ms, .jitter = 3ms, .outgoing = true, .incoming = false};
+    const NetSimConfig lossy{
+        .loss = 0.2, .latency = 5ms, .jitter = 3ms, .outgoing = true, .incoming = false};
     auto host_sim = lossy;
     host_sim.seed = 11;
     SocketPeer host{{.accept_incoming = true}, host_sim};
@@ -99,9 +101,11 @@ TEST(SocketEndpoint, ReliableDeliveryUnderSimulatedLossOnRealSockets) {
 
     constexpr int kCount = 100;
     for (int i = 0; i < kCount; ++i) {
-        client.endpoint.send(host.address(), Channel::Reliable, kChat, test::bytes({i}), clock.now());
+        client.endpoint.send(host.address(), Channel::Reliable, kChat, test::bytes({i}),
+                             clock.now());
     }
-    ASSERT_TRUE(loop_until(host, client, [&] { return count_messages(host) == kCount; }, 5000ms))
+    ASSERT_TRUE(loop_until(
+        host, client, [&] { return count_messages(host) == kCount; }, 5000ms))
         << count_messages(host) << " of " << kCount << " arrived";
 
     int expected = 0;

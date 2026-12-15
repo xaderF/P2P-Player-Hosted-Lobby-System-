@@ -211,7 +211,7 @@ CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, and `
 |---|---|---|---|
 | 0 | 2 | magic | `0x50 0x32` ("P2"). Drop anything that doesn't match. |
 | 2 | 1 | type | See message table |
-| 3 | 1 | flags | bit0 = reliable, bit1 = relayed, bits 2–7 reserved |
+| 3 | 1 | flags | bit0 = reliable, bit1 = relayed, bit2 = connectionless, bit3 = has_ack (`ack`/`ack_bits` are valid), bits 4–7 reserved |
 | 4 | 2 | seq | Per-connection, wraps around. Compare with `seq_greater_than()` (RFC 1982 serial-number arithmetic). |
 | 6 | 2 | ack | Most recent seq received from the remote side |
 | 8 | 4 | ack_bits | Bit *n* set means `ack - 1 - n` was also received |
@@ -224,10 +224,23 @@ Later: add a 4-byte **connection salt**, exchanged at join, so a spoofed source 
 ### Reliability
 - Every packet carries acks for free (piggybacking).
 - Reliable payloads start with a 2-byte message ID (see the Transport layer in §2.2).
-- Reliable messages sit in a send queue until acked. Resend after `RTT * 1.5` (minimum 100 ms), up to N tries, and treat the connection as dead after that.
+- Reliable messages sit in a send queue until acked. Resend after `RTT * 1.5` (minimum 100 ms). There is no retry limit: a dead peer is caught by the 5 s timeout instead.
+- At most 32 reliable messages are in flight at once, which is about what one header's `ack` + `ack_bits` can acknowledge (33 packets).
 - The receiver dedupes reliable messages by message ID and delivers them in order for the lobby channel.
 - Movement inputs and snapshots are unreliable but sequenced: drop anything older than the newest seen.
-- RTT is an exponentially smoothed average of ack round-trips. Show it in the UI.
+- RTT is an exponentially smoothed average of ack round-trips, sampled only from the newest acked packet (older ones in the bitfield may have been acked late, which would inflate the estimate). Show it in the UI.
+
+### Transport control packets (built in Phase 2)
+Packet types `0x01`–`0x0F` belong to the transport. Application messages use `0x10` and up.
+
+| Type | Name | Purpose |
+|---|---|---|
+| `0x01` | Hello | Connection request, repeated every 100 ms until anything comes back. Connecting times out after 5 s. |
+| `0x02` | KeepAlive | Heartbeat after 1 s of silence. Asks the peer for an ack. |
+| `0x03` | Disconnect | Polite goodbye, sent 3 times without acks |
+| `0x04` | Ack | Pure acknowledgement. It is never acked itself, so idle peers can't ack each other's acks forever. |
+
+Reliable data, Hello, and KeepAlive ask for a prompt ack. Unreliable data doesn't: its acks ride along on whatever the peer sends next.
 
 ### Matchmaker messages (client ↔ matchmaker)
 | Type | Direction | Payload |
@@ -254,7 +267,6 @@ Later: add a 4-byte **connection salt**, exchanged at join, so a spoofed source 
 | `SET_READY` | reliable | bool |
 | `KICK` | reliable | target player_id (host only, validated) |
 | `LEAVE` | reliable | reason |
-| `PING` / `PONG` | unreliable | timestamp |
 | `HOST_MIGRATE` | reliable | new_host_id, new host's address (stretch) |
 
 ### NAT traversal flow
@@ -296,25 +308,26 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 
 **Done when:** CI passes on an empty project. *(Passes locally on macOS in Debug and Release. CI hasn't run yet because nothing has been pushed.)*
 
-### Phase 1: Platform + wire format
-- [ ] `Fd`, `UdpSocket`, `Address`, `Poller`, `Clock`/`FakeClock`
-- [ ] `BufferWriter`/`BufferReader`, `PacketHeader`, `seq.hpp`
-- [ ] Unit tests: serializer round-trips, reads past the end of a buffer, seq wraparound at 65535→0
-- [ ] A throwaway `udp_echo` dev tool
+### Phase 1: Platform + wire format ✅
+- [x] `Fd`, `UdpSocket`, `Address`, `Poller`, `Clock`/`FakeClock`
+- [x] `BufferWriter`/`BufferReader`, `PacketHeader`, `seq.hpp`
+- [x] Unit tests: serializer round-trips, reads past the end of a buffer, seq wraparound at 65535→0
+- [x] A throwaway `udp_echo` dev tool (`src/tools/udp_echo`)
 
-**Done when:** two terminals exchange header-framed packets over 127.0.0.1, and every wire test passes.
+**Done when:** two terminals exchange header-framed packets over 127.0.0.1, and every wire test passes. *(Done: `udp_echo serve` and `udp_echo send` exchanged 3 of 3 packets with ~0.1 ms RTT.)*
 
-### Phase 2: Transport and reliability
-- [ ] `Connection`: seq/ack/ack_bits bookkeeping and the sent-packet ring buffer
-- [ ] Reliable send queue with RTT-based resend; receive-side dedupe and ordering
-- [ ] RTT estimator, heartbeat (`PING`/`PONG` every 1 s), and a 5 s timeout
-- [ ] `Endpoint` event API
-- [ ] `NetSim` (loss, delay, jitter, duplication, reordering)
+### Phase 2: Transport and reliability ✅
+- [x] `Connection`: seq/ack/ack_bits bookkeeping and the sent-packet ring buffer
+- [x] Reliable send queue with RTT-based resend; receive-side dedupe and ordering
+- [x] RTT estimator, heartbeat (transport `KeepAlive`/`Ack` every 1 s when idle), and a 5 s timeout
+- [x] `Endpoint` event API
+- [x] `NetSim` (loss, delay, jitter, duplication, reordering), applied to outgoing and/or incoming packets
+- [x] `PacketIo` seam: `SocketIo` (real UDP), `NetSim` (decorator), and an in-memory network for tests
 
-**Done when:** a test sends 1,000 reliable messages through `NetSim` at 30% loss with reordering, and every one arrives exactly once and in order. A timeout test with `FakeClock` passes.
+**Done when:** a test sends 1,000 reliable messages through `NetSim` at 30% loss with reordering, and every one arrives exactly once and in order. A timeout test with `FakeClock` passes. *(Done: `EndpointTest.ThousandReliableMessagesSurviveLossyReorderingNetwork` and `EndpointTest.SilentPeerTimesOutWithinFiveSeconds`. 121 tests pass on Apple Clang and GCC 15, in Debug and Release.)*
 
 ### Phase 3: First slice, headless chat by direct IP
-- [ ] Protocol codec for `CONNECT_REQ`/`CONNECT_ACK`, `CHAT`, `LEAVE`, `PING`/`PONG`
+- [ ] Protocol codec for `CONNECT_REQ`/`CONNECT_ACK`, `CHAT`, `LEAVE` (heartbeats already live in the transport)
 - [ ] `peer_client --headless --host --port N` and `peer_client --headless --connect IP:PORT`
 - [ ] Lines typed on stdin become chat messages; incoming chat goes to stdout
 - [ ] `--simulate-loss` / `--simulate-lag` flags connected to `NetSim`
@@ -410,4 +423,11 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-14 | Matchmaker traffic is connectionless, and clients retry | Keeps the matchmaker stateless per client |
 | 2026-12-14 | Compile as C++23 | `std::expected` needs it; no extra dependency |
 | 2026-12-14 | raylib fetched in Phase 6, not Phase 0 | Keeps CI fast until the UI exists |
+| 2026-12-14 | `wire` depends on nothing, not even `platform` | It is pure byte manipulation, so it stays reusable and trivially testable |
+| 2026-12-14 | Transport never reads a clock; every call takes `now` | Deterministic tests: a 30 s scenario runs in milliseconds |
+| 2026-12-14 | Heartbeats live in the transport (`KeepAlive`/`Ack`), not in protocol `PING`/`PONG` | Liveness and RTT are transport concerns; the protocol layer stays about game messages |
+| 2026-12-14 | Separate `Ack` control type that is never acked | Found by a test: acking acks made idle peers send a packet every tick |
+| 2026-12-14 | Sample RTT only from the newest acked packet | Found by a test: samples from the bitfield were inflated by delayed acks |
+| 2026-12-14 | No reliable retry limit; rely on the 5 s timeout | One liveness rule instead of two that could disagree |
+| 2026-12-14 | Buffer reads and writes use a sticky error flag instead of `std::expected` per field | Codecs check `ok()` once at the end; nothing ever touches memory out of bounds |
 | 2026-12-14 | raylib for the UI | A C API with minimal setup; Dear ImGui could be added later for debug panels |

@@ -14,7 +14,7 @@
 namespace p2p::transport {
 
 class ReliableReceiver {
-public:
+  public:
     /// How far ahead of the next expected id a message may be buffered.
     /// The sender's in-flight limit must stay below this.
     static constexpr std::uint16_t kWindow = 256;
@@ -33,7 +33,7 @@ public:
     [[nodiscard]] std::uint16_t next_expected() const noexcept { return next_; }
     [[nodiscard]] std::size_t buffered() const noexcept { return buffer_.size(); }
 
-private:
+  private:
     std::uint16_t next_ = 0;
     std::unordered_map<std::uint16_t, Delivery> buffer_;
 };

@@ -20,7 +20,7 @@ namespace p2p::wire {
 inline constexpr std::size_t kMaxStringSize = 255;
 
 class BufferWriter {
-public:
+  public:
     explicit BufferWriter(std::span<std::byte> buffer) noexcept : buffer_{buffer} {}
 
     void write_u8(std::uint8_t value) noexcept;
@@ -41,7 +41,7 @@ public:
         return buffer_.first(size_);
     }
 
-private:
+  private:
     /// Returns where to write `n` bytes, or an empty span (and fails) if
     /// there is no room.
     std::span<std::byte> claim(std::size_t n) noexcept;
@@ -52,7 +52,7 @@ private:
 };
 
 class BufferReader {
-public:
+  public:
     explicit BufferReader(std::span<const std::byte> buffer) noexcept : buffer_{buffer} {}
 
     std::uint8_t read_u8() noexcept;
@@ -76,7 +76,7 @@ public:
     /// Succeeded and consumed every byte: the usual "decode finished" check.
     [[nodiscard]] bool done() const noexcept { return ok_ && remaining() == 0; }
 
-private:
+  private:
     std::span<const std::byte> take(std::size_t n) noexcept;
 
     std::span<const std::byte> buffer_;

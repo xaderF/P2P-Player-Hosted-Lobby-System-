@@ -33,7 +33,7 @@ Packet decode(std::span<const std::byte> raw) {
 }
 
 class ConnectionTest : public ::testing::Test {
-protected:
+  protected:
     ConnectionTest() { reset(ConnectionState::Connecting); }
 
     void reset(ConnectionState a_initial, ConnectionConfig config = {}) {

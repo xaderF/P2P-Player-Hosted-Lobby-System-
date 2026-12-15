@@ -30,7 +30,7 @@ namespace flag {
 inline constexpr std::uint8_t kReliable = 1U << 0U;  ///< Payload starts with a u16 message id.
 inline constexpr std::uint8_t kRelayed = 1U << 1U;   ///< Forwarded by the matchmaker relay.
 inline constexpr std::uint8_t kConnectionless = 1U << 2U;  ///< Not part of a connection.
-inline constexpr std::uint8_t kHasAck = 1U << 3U;  ///< ack/ack_bits are meaningful.
+inline constexpr std::uint8_t kHasAck = 1U << 3U;          ///< ack/ack_bits are meaningful.
 }  // namespace flag
 
 struct PacketHeader {

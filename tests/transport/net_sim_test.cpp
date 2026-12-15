@@ -15,7 +15,7 @@ using platform::Address;
 using platform::TimePoint;
 
 class NetSimTest : public ::testing::Test {
-protected:
+  protected:
     /// Sends `count` one-byte packets (payload = index) from a sim to `dst`.
     void send_numbered(NetSim& sim, int count) {
         for (int i = 0; i < count; ++i) {

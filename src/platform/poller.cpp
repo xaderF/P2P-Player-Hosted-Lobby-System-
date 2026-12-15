@@ -20,8 +20,7 @@ Poller::Poller(Poller&&) noexcept = default;
 Poller& Poller::operator=(Poller&&) noexcept = default;
 
 void Poller::add(int fd) {
-    const bool present =
-        std::ranges::any_of(fds_, [fd](const pollfd& p) { return p.fd == fd; });
+    const bool present = std::ranges::any_of(fds_, [fd](const pollfd& p) { return p.fd == fd; });
     if (!present) {
         fds_.push_back(pollfd{.fd = fd, .events = POLLIN, .revents = 0});
     }

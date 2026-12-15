@@ -13,7 +13,7 @@ struct pollfd;
 namespace p2p::platform {
 
 class Poller {
-public:
+  public:
     Poller();
     ~Poller();
     Poller(const Poller&) = delete;
@@ -33,7 +33,7 @@ public:
     /// Whether `fd` was readable (or errored/hung up) after the last wait().
     [[nodiscard]] bool is_ready(int fd) const;
 
-private:
+  private:
     std::vector<pollfd> fds_;
 };
 

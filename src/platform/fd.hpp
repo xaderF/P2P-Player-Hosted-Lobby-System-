@@ -6,7 +6,7 @@ namespace p2p::platform {
 
 /// Owns one file descriptor and closes it on destruction. Move-only.
 class Fd {
-public:
+  public:
     Fd() noexcept = default;
     explicit Fd(int fd) noexcept : fd_{fd} {}
 
@@ -27,7 +27,7 @@ public:
     /// Closes the current descriptor (if any) and takes ownership of `fd`.
     void reset(int fd = -1) noexcept;
 
-private:
+  private:
     int fd_ = -1;
 };
 

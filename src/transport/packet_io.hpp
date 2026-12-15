@@ -22,7 +22,7 @@ struct Received {
 };
 
 class PacketIo {
-public:
+  public:
     PacketIo() = default;
     virtual ~PacketIo() = default;
     PacketIo(const PacketIo&) = delete;
@@ -42,7 +42,7 @@ public:
 
 /// PacketIo over a real UDP socket.
 class SocketIo final : public PacketIo {
-public:
+  public:
     explicit SocketIo(platform::UdpSocket& socket) noexcept : socket_{socket} {}
 
     void send(const platform::Address& to, std::span<const std::byte> data) override;
@@ -51,7 +51,7 @@ public:
     [[nodiscard]] std::uint64_t send_errors() const noexcept { return send_errors_; }
     [[nodiscard]] std::uint64_t receive_errors() const noexcept { return receive_errors_; }
 
-private:
+  private:
     platform::UdpSocket& socket_;
     std::uint64_t send_errors_ = 0;
     std::uint64_t receive_errors_ = 0;

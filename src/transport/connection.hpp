@@ -58,15 +58,15 @@ struct ConnectionConfig {
 struct ConnectionStats {
     std::uint64_t packets_sent = 0;
     std::uint64_t packets_received = 0;
-    std::uint64_t reliable_sent = 0;      ///< First transmissions.
-    std::uint64_t reliable_resent = 0;    ///< Retransmissions.
+    std::uint64_t reliable_sent = 0;    ///< First transmissions.
+    std::uint64_t reliable_resent = 0;  ///< Retransmissions.
     std::uint64_t reliable_acked = 0;
-    std::uint64_t duplicates_dropped = 0; ///< Reliable messages already delivered.
-    std::uint64_t stale_dropped = 0;      ///< Unreliable packets older than the newest.
+    std::uint64_t duplicates_dropped = 0;  ///< Reliable messages already delivered.
+    std::uint64_t stale_dropped = 0;       ///< Unreliable packets older than the newest.
 };
 
 class Connection {
-public:
+  public:
     using SendFn = std::function<void(std::span<const std::byte>)>;
 
     Connection(platform::Address peer, ConnectionState initial, const ConnectionConfig& config,
@@ -115,7 +115,7 @@ public:
     /// Reliable messages not yet acked by the peer.
     [[nodiscard]] std::size_t reliable_pending() const noexcept { return pending_.size(); }
 
-private:
+  private:
     struct SentPacket {
         std::uint16_t seq = 0;
         bool in_use = false;
@@ -136,8 +136,7 @@ private:
     static constexpr std::size_t kSentHistory = 1024;
     static constexpr int kDisconnectRepeats = 3;
 
-    void send_packet(std::uint8_t type, std::uint8_t flags,
-                     std::optional<std::uint16_t> message_id,
+    void send_packet(std::uint8_t type, std::uint8_t flags, std::optional<std::uint16_t> message_id,
                      std::span<const std::byte> payload, platform::TimePoint now);
     void send_control(ControlType type, platform::TimePoint now);
     void process_acks(const wire::PacketHeader& header, platform::TimePoint now);

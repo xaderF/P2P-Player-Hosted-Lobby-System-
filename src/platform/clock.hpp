@@ -13,7 +13,7 @@ using Duration = std::chrono::microseconds;
 using TimePoint = std::chrono::time_point<std::chrono::steady_clock, Duration>;
 
 class Clock {
-public:
+  public:
     Clock() = default;
     virtual ~Clock() = default;
     Clock(const Clock&) = delete;
@@ -26,13 +26,13 @@ public:
 
 /// Real monotonic time (std::chrono::steady_clock).
 class SteadyClock final : public Clock {
-public:
+  public:
     [[nodiscard]] TimePoint now() const override;
 };
 
 /// Time that only moves when told to.
 class FakeClock final : public Clock {
-public:
+  public:
     explicit FakeClock(TimePoint start = TimePoint{}) noexcept : now_{start} {}
 
     [[nodiscard]] TimePoint now() const override { return now_; }
@@ -40,7 +40,7 @@ public:
     void advance(Duration d) noexcept { now_ += d; }
     void set(TimePoint t) noexcept { now_ = t; }
 
-private:
+  private:
     TimePoint now_;
 };
 

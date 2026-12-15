@@ -16,7 +16,7 @@
 namespace p2p::platform {
 
 class Address {
-public:
+  public:
     constexpr Address() noexcept = default;
 
     /// `ip` is in host byte order, e.g. 0x7F000001 for 127.0.0.1.
@@ -48,7 +48,7 @@ public:
 
     friend constexpr auto operator<=>(const Address&, const Address&) noexcept = default;
 
-private:
+  private:
     std::uint32_t ip_ = 0;
     std::uint16_t port_ = 0;
 };

@@ -17,13 +17,13 @@
 namespace p2p::transport {
 
 struct NetSimConfig {
-    double loss = 0.0;               ///< Probability [0, 1] a packet is dropped.
-    platform::Duration latency{0};   ///< One-way base delay.
-    platform::Duration jitter{0};    ///< Extra delay, uniform in [-jitter, +jitter].
-    double duplicate = 0.0;          ///< Probability [0, 1] a packet is sent twice.
-    bool outgoing = true;            ///< Apply to packets we send.
-    bool incoming = true;            ///< Apply to packets we receive.
-    std::uint32_t seed = 0x5032;     ///< Fixed by default so runs are reproducible.
+    double loss = 0.0;              ///< Probability [0, 1] a packet is dropped.
+    platform::Duration latency{0};  ///< One-way base delay.
+    platform::Duration jitter{0};   ///< Extra delay, uniform in [-jitter, +jitter].
+    double duplicate = 0.0;         ///< Probability [0, 1] a packet is sent twice.
+    bool outgoing = true;           ///< Apply to packets we send.
+    bool incoming = true;           ///< Apply to packets we receive.
+    std::uint32_t seed = 0x5032;    ///< Fixed by default so runs are reproducible.
 };
 
 struct NetSimStats {
@@ -33,7 +33,7 @@ struct NetSimStats {
 };
 
 class NetSim final : public PacketIo {
-public:
+  public:
     NetSim(PacketIo& inner, const NetSimConfig& config);
 
     void send(const platform::Address& to, std::span<const std::byte> data) override;
@@ -44,7 +44,7 @@ public:
 
     [[nodiscard]] const NetSimStats& stats() const noexcept { return stats_; }
 
-private:
+  private:
     struct Delayed {
         platform::Address address;  ///< Destination (outgoing) or source (incoming).
         std::vector<std::byte> data;
@@ -53,8 +53,7 @@ private:
     using Queue = std::multimap<platform::TimePoint, Delayed>;
 
     /// Applies loss/duplication/delay and queues the packet (0–2 copies).
-    void schedule(Queue& queue, const platform::Address& address,
-                  std::span<const std::byte> data);
+    void schedule(Queue& queue, const platform::Address& address, std::span<const std::byte> data);
     platform::Duration sample_delay();
     bool chance(double probability);
 

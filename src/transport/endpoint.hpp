@@ -67,7 +67,7 @@ struct EndpointStats {
 };
 
 class Endpoint {
-public:
+  public:
     /// `io` must outlive the Endpoint.
     explicit Endpoint(PacketIo& io, EndpointConfig config = {});
 
@@ -104,7 +104,7 @@ public:
     [[nodiscard]] std::size_t connection_count() const noexcept { return connections_.size(); }
     [[nodiscard]] const EndpointStats& stats() const noexcept { return stats_; }
 
-private:
+  private:
     Connection& add_connection(const platform::Address& peer, ConnectionState initial,
                                platform::TimePoint now);
 

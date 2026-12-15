@@ -37,7 +37,8 @@ TEST(PacketHeader, EncodesExactLayout) {
 }
 
 TEST(PacketHeader, RoundTripsAndLeavesReaderAtPayload) {
-    const PacketHeader h{.type = 0x10, .flags = flag::kConnectionless, .seq = 65535, .ack = 0, .ack_bits = 1};
+    const PacketHeader h{
+        .type = 0x10, .flags = flag::kConnectionless, .seq = 65535, .ack = 0, .ack_bits = 1};
     std::array<std::byte, kHeaderSize + 3> buf{};
     BufferWriter w{buf};
     write_header(w, h);

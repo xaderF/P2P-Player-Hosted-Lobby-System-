@@ -18,7 +18,7 @@
 namespace p2p::test {
 
 class MemoryNetwork {
-public:
+  public:
     struct Datagram {
         platform::Address from;
         std::vector<std::byte> data;
@@ -42,13 +42,13 @@ public:
     /// Discards everything waiting for `at` (simulates a peer going silent).
     void clear(const platform::Address& at) { inboxes_.erase(at); }
 
-private:
+  private:
     std::unordered_map<platform::Address, std::deque<Datagram>> inboxes_;
 };
 
 /// PacketIo bound to one address on a MemoryNetwork.
 class MemoryIo final : public transport::PacketIo {
-public:
+  public:
     MemoryIo(MemoryNetwork& network, platform::Address self) : network_{network}, self_{self} {}
 
     void send(const platform::Address& to, std::span<const std::byte> data) override {
@@ -69,7 +69,7 @@ public:
     [[nodiscard]] const platform::Address& address() const noexcept { return self_; }
     [[nodiscard]] std::size_t sent() const noexcept { return sent_; }
 
-private:
+  private:
     MemoryNetwork& network_;
     platform::Address self_;
     std::size_t sent_ = 0;

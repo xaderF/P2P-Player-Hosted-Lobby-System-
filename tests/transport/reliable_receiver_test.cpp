@@ -10,7 +10,7 @@ namespace {
 using Result = ReliableReceiver::Result;
 
 class ReliableReceiverTest : public ::testing::Test {
-protected:
+  protected:
     Result receive(std::uint16_t id) {
         // Payload = the id's low byte, so delivery order is checkable.
         return rx.receive(id, kFirstUserType, test::bytes({id & 0xFF}), out);
@@ -67,7 +67,7 @@ TEST_F(ReliableReceiverTest, WorksAcrossIdWraparound) {
         ASSERT_EQ(receive(static_cast<std::uint16_t>(i)), Result::Delivered);
     }
     out.clear();
-    EXPECT_EQ(receive(0), Result::Buffered);       // after the wrap: early
+    EXPECT_EQ(receive(0), Result::Buffered);  // after the wrap: early
     EXPECT_EQ(receive(65535), Result::Buffered);
     EXPECT_EQ(receive(65534), Result::Delivered);  // fills the gap, drains both
     ASSERT_EQ(out.size(), 3U);

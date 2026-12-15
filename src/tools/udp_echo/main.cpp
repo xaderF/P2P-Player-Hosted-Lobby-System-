@@ -53,6 +53,7 @@ std::string as_text(std::span<const std::byte> data) {
 }
 
 int serve(std::uint16_t port) {
+    std::cout << std::unitbuf;  // runs until killed: print each line immediately
     auto socket = UdpSocket::bind(Address::any(port));
     if (!socket) {
         std::cerr << "bind failed: " << socket.error().message() << "\n";
@@ -79,8 +80,8 @@ int serve(std::uint16_t port) {
                 std::cout << (*got)->from.to_string() << "  dropped: not a P2 packet\n";
                 continue;
             }
-            std::cout << (*got)->from.to_string() << "  type=0x" << std::hex
-                      << int{header->type} << std::dec << " seq=" << header->seq << " payload=\""
+            std::cout << (*got)->from.to_string() << "  type=0x" << std::hex << int{header->type}
+                      << std::dec << " seq=" << header->seq << " payload=\""
                       << as_text(reader.read_remaining()) << "\"\n";
             (void)socket->send_to((*got)->from, packet);  // echo it back unchanged
         }
@@ -125,7 +126,8 @@ int send(const Address& to, std::string_view message, unsigned count) {
             p2p::wire::BufferReader reader{std::span{in}.first((*got)->size)};
             const auto header = p2p::wire::read_header(reader);
             if (header && header->seq == i) {
-                const auto rtt = std::chrono::duration_cast<std::chrono::microseconds>(clock.now() - sent_at);
+                const auto rtt =
+                    std::chrono::duration_cast<std::chrono::microseconds>(clock.now() - sent_at);
                 std::cout << "reply seq=" << header->seq << " rtt=" << rtt.count() << "us\n";
                 got_reply = true;
                 ++replies;
@@ -143,7 +145,8 @@ int send(const Address& to, std::string_view message, unsigned count) {
 
 int main(int argc, char** argv) {
     const std::span<char*> args{argv, static_cast<std::size_t>(argc)};
-    if (args.size() >= 2 && (std::string_view{args[1]} == "--help" || std::string_view{args[1]} == "-h")) {
+    if (args.size() >= 2 &&
+        (std::string_view{args[1]} == "--help" || std::string_view{args[1]} == "-h")) {
         print_usage(std::cout);
         return EXIT_SUCCESS;
     }

@@ -11,7 +11,7 @@
 namespace p2p::transport {
 
 class RttEstimator {
-public:
+  public:
     /// Weight of each new sample (TCP uses 1/8).
     static constexpr double kAlpha = 0.125;
 
@@ -24,7 +24,7 @@ public:
     [[nodiscard]] platform::Duration smoothed() const noexcept { return smoothed_; }
     [[nodiscard]] bool has_samples() const noexcept { return has_samples_; }
 
-private:
+  private:
     platform::Duration smoothed_;
     bool has_samples_ = false;
 };

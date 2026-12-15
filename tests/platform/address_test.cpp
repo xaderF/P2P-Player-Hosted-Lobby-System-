@@ -34,18 +34,18 @@ TEST(Address, ParseRoundTrips) {
 TEST(Address, ParseRejectsMalformedInput) {
     for (const auto* text : {
              "",
-             "127.0.0.1",          // no port
-             "127.0.0.1:",         // empty port
-             ":7777",              // no host
-             "127.0.0:7777",       // three octets
-             "127.0.0.1.5:7777",   // five octets
-             "256.0.0.1:7777",     // octet out of range
-             "127.0.0.1:65536",    // port out of range
-             "127.0.0.1:-1",       // negative port
-             "127..0.1:7777",      // empty octet
-             "a.b.c.d:7777",       // not numbers
-             "127.0.0.1:77x",      // trailing junk
-             "localhost:7777",     // names are not resolved
+             "127.0.0.1",         // no port
+             "127.0.0.1:",        // empty port
+             ":7777",             // no host
+             "127.0.0:7777",      // three octets
+             "127.0.0.1.5:7777",  // five octets
+             "256.0.0.1:7777",    // octet out of range
+             "127.0.0.1:65536",   // port out of range
+             "127.0.0.1:-1",      // negative port
+             "127..0.1:7777",     // empty octet
+             "a.b.c.d:7777",      // not numbers
+             "127.0.0.1:77x",     // trailing junk
+             "localhost:7777",    // names are not resolved
          }) {
         EXPECT_FALSE(Address::parse(text).has_value()) << '"' << text << '"';
     }
