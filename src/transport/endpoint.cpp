@@ -40,7 +40,7 @@ bool Endpoint::send(const platform::Address& peer, Channel channel, std::uint8_t
 
 bool Endpoint::send_raw(const platform::Address& to, std::uint8_t type,
                         std::span<const std::byte> payload) {
-    if (type < kFirstUserType || payload.size() > kMaxPayloadSize) {
+    if (type < kFirstUserType || payload.size() > kMaxRawPayloadSize) {
         return false;
     }
     std::array<std::byte, wire::kMaxPacketSize> buffer{};

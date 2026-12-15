@@ -1,5 +1,6 @@
 #include "matchmaker/matchmaker_server.hpp"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <variant>
@@ -16,10 +17,16 @@ MatchmakerServer::MatchmakerServer(MatchmakerConfig config, SendFn send, LogFn l
       send_{std::move(send)},
       log_{std::move(log)},
       registry_{seed},
-      limiter_{config.rate} {}
+      limiter_{config.rate},
+      relay_limiter_{config.relay_rate} {}
 
 void MatchmakerServer::handle(const platform::Address& from, std::uint8_t type,
                               std::span<const std::byte> payload, platform::TimePoint now) {
+    if (type == std::to_underlying(protocol::MessageType::Relay)) {
+        relay(from, payload, now);  // separate path and budget: it's bulk traffic
+        return;
+    }
+
     ++stats_.requests;
     if (!limiter_.allow(from.ip(), now)) {
         ++stats_.rate_limited;
@@ -36,10 +43,10 @@ void MatchmakerServer::handle(const platform::Address& from, std::uint8_t type,
         [&](const auto& m) {
             using T = std::decay_t<decltype(m)>;
             if constexpr (std::is_same_v<T, protocol::CreateLobby> ||
-                          std::is_same_v<T, protocol::MmHeartbeat>) {
+                          std::is_same_v<T, protocol::MmHeartbeat> ||
+                          std::is_same_v<T, protocol::JoinLobby>) {
                 on(from, m, now);
             } else if constexpr (std::is_same_v<T, protocol::ListLobbies> ||
-                                 std::is_same_v<T, protocol::JoinLobby> ||
                                  std::is_same_v<T, protocol::CloseLobby>) {
                 on(from, m);
             } else {
@@ -54,6 +61,10 @@ void MatchmakerServer::sweep(platform::TimePoint now) {
         log("lobby " + std::to_string(lobby.id) + " '" + lobby.name + "' expired (no heartbeat)");
     }
     limiter_.prune(now);
+    relay_limiter_.prune(now);
+    std::erase_if(relay_pairs_, [&](const auto& entry) {
+        return now - entry.second >= config_.relay_idle_ttl;
+    });
 }
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::CreateLobby& m,
@@ -108,7 +119,8 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::ListLob
     send_(from, reply);
 }
 
-void MatchmakerServer::on(const platform::Address& from, const protocol::JoinLobby& m) {
+void MatchmakerServer::on(const platform::Address& from, const protocol::JoinLobby& m,
+                          platform::TimePoint now) {
     const Lobby* lobby = registry_.find(m.lobby_id);
     if (lobby == nullptr) {
         error(from, m.request_id, MmErrorCode::LobbyNotFound);
@@ -145,6 +157,50 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::JoinLob
                               });
     log(from.to_string() + " joining lobby " + std::to_string(lobby->id) + " '" + lobby->name +
         "'");
+    // If hole punching fails, these two may relay through us.
+    allow_relay(from, lobby->host_public, now);
+}
+
+void MatchmakerServer::relay(const platform::Address& from, std::span<const std::byte> payload,
+                             platform::TimePoint now) {
+    if (!relay_limiter_.allow(from.ip(), now)) {
+        ++stats_.relay_denied;
+        return;
+    }
+    auto decoded = protocol::decode(std::to_underlying(protocol::MessageType::Relay), payload);
+    if (!decoded) {
+        ++stats_.invalid;
+        return;
+    }
+    auto& packet = std::get<protocol::RelayPacket>(*decoded);
+    // Only between peers we introduced: otherwise the relay would be an
+    // open proxy that hides an attacker's address.
+    const auto it = relay_pairs_.find(make_pair(from, packet.peer));
+    if (it == relay_pairs_.end()) {
+        ++stats_.relay_denied;
+        return;
+    }
+    it->second = now;
+    ++stats_.relayed;
+    const auto to = packet.peer;
+    packet.peer = from;  // the receiver needs to know who it came from
+    send_(to, packet);
+}
+
+MatchmakerServer::Pair MatchmakerServer::make_pair(const platform::Address& a,
+                                                   const platform::Address& b) {
+    return a < b ? Pair{a, b} : Pair{b, a};  // unordered: either side may send
+}
+
+void MatchmakerServer::allow_relay(const platform::Address& a, const platform::Address& b,
+                                   platform::TimePoint now) {
+    if (relay_pairs_.size() >= config_.max_relay_pairs && !relay_pairs_.contains(make_pair(a, b))) {
+        // Full: drop the stalest pair rather than refuse the new one.
+        const auto oldest = std::ranges::min_element(
+            relay_pairs_, [](const auto& x, const auto& y) { return x.second < y.second; });
+        relay_pairs_.erase(oldest);
+    }
+    relay_pairs_[make_pair(a, b)] = now;
 }
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::MmHeartbeat& m,

@@ -1,0 +1,70 @@
+#pragma once
+
+// UDP hole punching towards one introduced peer (PLANNING.md §3, NAT
+// traversal flow).
+//
+// Both sides send PUNCH probes to every candidate address of the other
+// (public as the matchmaker saw it, and private for the same-LAN case)
+// every 50 ms. Outgoing probes open our NAT for the peer's replies; the
+// first probe or reply that arrives from a candidate proves that path works
+// in both directions. If nothing arrives within 3 s, the caller falls back
+// to the relay.
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "platform/address.hpp"
+#include "platform/clock.hpp"
+#include "protocol/messages.hpp"
+#include "transport/endpoint.hpp"
+
+namespace p2p::client {
+
+struct PuncherConfig {
+    platform::Duration interval = std::chrono::milliseconds{50};
+    platform::Duration timeout = std::chrono::seconds{3};
+};
+
+class Puncher {
+  public:
+    enum class Status : std::uint8_t { Punching, Direct, TimedOut };
+
+    /// Candidates are deduplicated; unusable ones (port 0, or ip 0.0.0.0)
+    /// are skipped.
+    Puncher(transport::Endpoint& endpoint, std::uint32_t lobby_id,
+            std::vector<platform::Address> candidates, platform::TimePoint now,
+            PuncherConfig config = {});
+
+    /// Sends due probes and checks the deadline.
+    void tick(platform::TimePoint now);
+
+    /// Feed every Punch; returns true if it was for this puncher.
+    bool on_punch(const platform::Address& from, const protocol::Punch& punch);
+
+    [[nodiscard]] Status status() const noexcept { return status_; }
+    /// The address that answered (when Direct).
+    [[nodiscard]] const std::optional<platform::Address>& direct() const noexcept {
+        return direct_;
+    }
+    [[nodiscard]] const std::vector<platform::Address>& candidates() const noexcept {
+        return candidates_;
+    }
+    [[nodiscard]] bool is_candidate(const platform::Address& addr) const;
+    [[nodiscard]] int probes_sent() const noexcept { return probes_sent_; }
+
+  private:
+    void probe_all(bool reply);
+
+    transport::Endpoint& endpoint_;
+    std::uint32_t lobby_id_;
+    std::vector<platform::Address> candidates_;
+    PuncherConfig config_;
+    platform::TimePoint deadline_;
+    platform::TimePoint next_probe_;
+    Status status_ = Status::Punching;
+    std::optional<platform::Address> direct_;
+    int probes_sent_ = 0;
+};
+
+}  // namespace p2p::client

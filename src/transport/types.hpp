@@ -30,9 +30,23 @@ inline constexpr std::uint8_t kFirstUserType = 0x10;
 /// Bytes a reliable message adds after the header (its u16 message id).
 inline constexpr std::size_t kReliableOverhead = 2;
 
-/// Largest application payload on either channel.
+/// Bytes the matchmaker relay wraps around a forwarded packet: its own
+/// connectionless header plus the peer's ip:port (PLANNING.md §3, RELAY).
+inline constexpr std::size_t kRelayOverhead = wire::kHeaderSize + 6;
+
+/// Largest application payload on either channel. Leaves room for the relay
+/// envelope, so any packet a connection sends can also be relayed whole.
 inline constexpr std::size_t kMaxPayloadSize =
-    wire::kMaxPacketSize - wire::kHeaderSize - kReliableOverhead;
+    wire::kMaxPacketSize - wire::kHeaderSize - kReliableOverhead - kRelayOverhead;
+
+/// Largest connectionless payload (no reliable header, never relayed). The
+/// relay envelope itself is the biggest one: kRelayOverhead + a full packet.
+inline constexpr std::size_t kMaxRawPayloadSize = wire::kMaxPacketSize - wire::kHeaderSize;
+
+/// Largest packet a connection may produce (so its relay envelope still fits).
+inline constexpr std::size_t kMaxConnectionPacketSize = wire::kMaxPacketSize - kRelayOverhead;
+static_assert(kMaxConnectionPacketSize ==
+              wire::kHeaderSize + kReliableOverhead + kMaxPayloadSize);
 
 /// One application message handed up from a connection.
 struct Delivery {

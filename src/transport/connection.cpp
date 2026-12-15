@@ -186,7 +186,7 @@ void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
         .ack_bits = received_.ack_bits(),
     };
 
-    std::array<std::byte, wire::kMaxPacketSize> buffer{};
+    std::array<std::byte, kMaxConnectionPacketSize> buffer{};
     wire::BufferWriter writer{buffer};
     wire::write_header(writer, header);
     if (message_id) {

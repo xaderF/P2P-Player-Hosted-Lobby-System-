@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "wire/buffer.hpp"
+#include "wire/header.hpp"
 
 namespace p2p::protocol {
 
@@ -230,6 +231,22 @@ bool read(BufferReader& r, MmError& m) {
     return true;
 }
 
+// RelayPacket
+bool valid(const RelayPacket& m) {
+    return m.peer.port() != 0 && m.packet.size() >= wire::kHeaderSize &&
+           m.packet.size() <= transport::kMaxConnectionPacketSize;
+}
+void write(BufferWriter& w, const RelayPacket& m) {
+    write_address(w, m.peer);
+    w.write_bytes(m.packet);
+}
+bool read(BufferReader& r, RelayPacket& m) {
+    m.peer = read_address(r);
+    const auto rest = r.read_remaining();
+    m.packet.assign(rest.begin(), rest.end());
+    return true;
+}
+
 // ConnectRequest
 bool valid(const ConnectRequest& m) {
     return is_valid_text(m.name, kMaxPlayerName);
@@ -330,6 +347,64 @@ bool read(BufferReader& r, Leave& m) {
     return true;
 }
 
+// Punch
+bool valid(const Punch& m) {
+    return m.lobby_id != 0;
+}
+void write(BufferWriter& w, const Punch& m) {
+    w.write_u32(m.lobby_id);
+    write_bool(w, m.reply);
+}
+bool read(BufferReader& r, Punch& m) {
+    bool ok = true;
+    m.lobby_id = r.read_u32();
+    m.reply = read_bool(r, ok);
+    return ok;
+}
+
+// PlayerInput
+bool valid(const PlayerInput& m) {
+    return (m.buttons & ~button::kAll) == 0;
+}
+void write(BufferWriter& w, const PlayerInput& m) {
+    w.write_u8(m.buttons);
+}
+bool read(BufferReader& r, PlayerInput& m) {
+    m.buttons = r.read_u8();
+    return true;
+}
+
+// Snapshot
+bool valid(const Snapshot& m) {
+    return m.players.size() <= kMaxPlayers &&
+           std::ranges::all_of(m.players, [](const SnapshotPlayer& p) {
+               return p.player_id != 0 && p.player_id <= kMaxPlayers;
+           });
+}
+void write(BufferWriter& w, const Snapshot& m) {
+    w.write_u32(m.tick);
+    w.write_u8(static_cast<std::uint8_t>(m.players.size()));
+    for (const auto& p : m.players) {
+        w.write_u8(p.player_id);
+        w.write_i16(p.x);
+        w.write_i16(p.y);
+    }
+}
+bool read(BufferReader& r, Snapshot& m) {
+    m.tick = r.read_u32();
+    const std::size_t count = r.read_u8();
+    if (count > kMaxPlayers) {
+        return false;  // checked before allocating
+    }
+    m.players.resize(count);
+    for (auto& p : m.players) {
+        p.player_id = r.read_u8();
+        p.x = r.read_i16();
+        p.y = r.read_i16();
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
@@ -373,7 +448,7 @@ std::optional<std::vector<std::byte>> encode(const Message& message) {
             if (!valid(m)) {
                 return std::nullopt;
             }
-            std::array<std::byte, transport::kMaxPayloadSize> buffer{};
+            std::array<std::byte, transport::kMaxRawPayloadSize> buffer{};
             BufferWriter writer{buffer};
             write(writer, m);
             if (!writer.ok()) {
@@ -419,6 +494,14 @@ std::expected<Message, DecodeError> decode(std::uint8_t type, std::span<const st
             return decode_as<PlayerLeft>(payload);
         case MessageType::Leave:
             return decode_as<Leave>(payload);
+        case MessageType::Relay:
+            return decode_as<RelayPacket>(payload);
+        case MessageType::Punch:
+            return decode_as<Punch>(payload);
+        case MessageType::PlayerInput:
+            return decode_as<PlayerInput>(payload);
+        case MessageType::Snapshot:
+            return decode_as<Snapshot>(payload);
     }
     return std::unexpected(DecodeError::UnknownType);
 }

@@ -116,4 +116,21 @@ std::expected<std::optional<ReceivedFrom>, std::error_code> UdpSocket::recv_from
     }
 }
 
+std::expected<Address, std::error_code> local_address_toward(const Address& remote) {
+    const Fd fd{::socket(AF_INET, SOCK_DGRAM, 0)};
+    if (!fd.valid()) {
+        return std::unexpected(last_error());
+    }
+    const sockaddr_in to = to_sockaddr(remote);
+    if (::connect(fd.get(), reinterpret_cast<const sockaddr*>(&to), sizeof(to)) != 0) {
+        return std::unexpected(last_error());
+    }
+    sockaddr_in sa{};
+    socklen_t len = sizeof(sa);
+    if (::getsockname(fd.get(), reinterpret_cast<sockaddr*>(&sa), &len) != 0) {
+        return std::unexpected(last_error());
+    }
+    return Address{from_sockaddr(sa).ip(), 0};
+}
+
 }  // namespace p2p::platform

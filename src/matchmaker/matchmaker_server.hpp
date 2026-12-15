@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <utility>
 #include <span>
 #include <string_view>
 
@@ -22,12 +24,21 @@ struct MatchmakerConfig {
     platform::Duration lobby_ttl = std::chrono::seconds{15};
     std::size_t max_lobbies = 1000;
     RateLimiterConfig rate{};
+
+    /// Relay (PLANNING.md §3): forwarded peer packets get their own, larger
+    /// budget. 4 players × (20 snapshots + 20 inputs + acks) fits easily.
+    RateLimiterConfig relay_rate{.tokens_per_second = 300, .burst = 600};
+    /// A relay pair is forgotten after this long without traffic.
+    platform::Duration relay_idle_ttl = std::chrono::seconds{30};
+    std::size_t max_relay_pairs = 4096;
 };
 
 struct MatchmakerStats {
     std::uint64_t requests = 0;
     std::uint64_t rate_limited = 0;
     std::uint64_t invalid = 0;
+    std::uint64_t relayed = 0;        ///< Packets forwarded.
+    std::uint64_t relay_denied = 0;   ///< Not an introduced pair, or over budget.
 };
 
 class MatchmakerServer {
@@ -46,13 +57,21 @@ class MatchmakerServer {
 
     [[nodiscard]] const LobbyRegistry& lobbies() const noexcept { return registry_; }
     [[nodiscard]] const MatchmakerStats& stats() const noexcept { return stats_; }
+    [[nodiscard]] std::size_t relay_pairs() const noexcept { return relay_pairs_.size(); }
 
   private:
     void on(const platform::Address& from, const protocol::CreateLobby& m, platform::TimePoint now);
     void on(const platform::Address& from, const protocol::ListLobbies& m);
-    void on(const platform::Address& from, const protocol::JoinLobby& m);
+    void on(const platform::Address& from, const protocol::JoinLobby& m, platform::TimePoint now);
     void on(const platform::Address& from, const protocol::MmHeartbeat& m, platform::TimePoint now);
     void on(const platform::Address& from, const protocol::CloseLobby& m);
+    void relay(const platform::Address& from, std::span<const std::byte> payload,
+               platform::TimePoint now);
+
+    using Pair = std::pair<platform::Address, platform::Address>;
+    static Pair make_pair(const platform::Address& a, const platform::Address& b);
+    void allow_relay(const platform::Address& a, const platform::Address& b,
+                     platform::TimePoint now);
 
     void error(const platform::Address& to, std::uint16_t request_id, protocol::MmErrorCode code);
     void log(const std::string& line) const;
@@ -62,6 +81,9 @@ class MatchmakerServer {
     LogFn log_;
     LobbyRegistry registry_;
     RateLimiter limiter_;
+    RateLimiter relay_limiter_;
+    /// Peers introduced to each other, and when they last relayed.
+    std::map<Pair, platform::TimePoint> relay_pairs_;
     MatchmakerStats stats_;
 };
 

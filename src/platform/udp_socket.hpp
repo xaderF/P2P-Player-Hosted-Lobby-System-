@@ -46,4 +46,9 @@ class UdpSocket {
     Fd fd_;
 };
 
+/// The local IP the OS would use to reach `remote` (port 0). Sends nothing:
+/// it "connects" a throwaway UDP socket and reads back the chosen source
+/// address. Used to report a LAN address for the same-network case.
+std::expected<Address, std::error_code> local_address_toward(const Address& remote);
+
 }  // namespace p2p::platform

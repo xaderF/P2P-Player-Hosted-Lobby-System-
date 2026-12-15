@@ -27,6 +27,15 @@ inline constexpr std::uint8_t kMinPlayers = 2;
 inline constexpr std::uint8_t kMaxPlayers = 4;
 inline constexpr std::size_t kLobbyPageSize = 16;
 
+/// PlayerInput::buttons bits.
+namespace button {
+inline constexpr std::uint8_t kUp = 1U << 0U;
+inline constexpr std::uint8_t kDown = 1U << 1U;
+inline constexpr std::uint8_t kLeft = 1U << 2U;
+inline constexpr std::uint8_t kRight = 1U << 3U;
+inline constexpr std::uint8_t kAll = kUp | kDown | kLeft | kRight;
+}  // namespace button
+
 enum class MessageType : std::uint8_t {
     // Matchmaker (connectionless).
     CreateLobby = 0x10,
@@ -38,6 +47,7 @@ enum class MessageType : std::uint8_t {
     MmHeartbeat = 0x16,
     CloseLobby = 0x17,
     MmError = 0x18,
+    Relay = 0x19,
 
     // Peer (on a connection).
     ConnectRequest = 0x30,
@@ -47,6 +57,9 @@ enum class MessageType : std::uint8_t {
     PlayerJoined = 0x34,
     PlayerLeft = 0x35,
     Leave = 0x36,
+    Punch = 0x37,  ///< Connectionless, peer to peer (hole punching).
+    PlayerInput = 0x38,
+    Snapshot = 0x39,
 };
 
 enum class MmErrorCode : std::uint8_t {
@@ -162,9 +175,32 @@ struct MmError {
     friend bool operator==(const MmError&, const MmError&) = default;
 };
 
+/// A peer packet forwarded by the matchmaker when hole punching fails.
+/// Client → mm: `peer` is the destination. mm → client: `peer` is the
+/// source. `packet` is a whole transport packet (header included), opaque
+/// to the matchmaker. Only peers the matchmaker introduced may relay to
+/// each other.
+struct RelayPacket {
+    static constexpr auto kType = MessageType::Relay;
+    platform::Address peer{};
+    std::vector<std::byte> packet{};
+    friend bool operator==(const RelayPacket&, const RelayPacket&) = default;
+};
+
 // ---------------------------------------------------------------------------
 // Peer messages
 // ---------------------------------------------------------------------------
+
+/// Hole-punch probe, sent connectionless to every candidate address of the
+/// peer the matchmaker introduced. A probe that arrives proves that path
+/// works; the receiver answers with `reply = true` so the sender learns it
+/// too.
+struct Punch {
+    static constexpr auto kType = MessageType::Punch;
+    std::uint32_t lobby_id = 0;
+    bool reply = false;
+    friend bool operator==(const Punch&, const Punch&) = default;
+};
 
 struct ConnectRequest {
     static constexpr auto kType = MessageType::ConnectRequest;
@@ -225,8 +261,35 @@ struct Leave {
     friend bool operator==(const Leave&, const Leave&) = default;
 };
 
+/// Client → host, 20 times a second and whenever it changes: which
+/// buttons are held. The state is resent, not edges, so a lost packet
+/// only delays it.
+struct PlayerInput {
+    static constexpr auto kType = MessageType::PlayerInput;
+    static constexpr auto kChannel = transport::Channel::Unreliable;
+    std::uint8_t buttons = 0;  ///< button::k* bits.
+    friend bool operator==(const PlayerInput&, const PlayerInput&) = default;
+};
+
+struct SnapshotPlayer {
+    std::uint8_t player_id = 0;
+    std::int16_t x = 0;  ///< Quantized; see game/world.hpp.
+    std::int16_t y = 0;
+    friend bool operator==(const SnapshotPlayer&, const SnapshotPlayer&) = default;
+};
+
+/// Host → everyone, 20 times a second: where every square is.
+struct Snapshot {
+    static constexpr auto kType = MessageType::Snapshot;
+    static constexpr auto kChannel = transport::Channel::Unreliable;
+    std::uint32_t tick = 0;  ///< Host simulation tick (60 Hz).
+    std::vector<SnapshotPlayer> players{};  ///< At most kMaxPlayers.
+    friend bool operator==(const Snapshot&, const Snapshot&) = default;
+};
+
 using Message = std::variant<CreateLobby, LobbyCreated, ListLobbies, LobbyList, JoinLobby,
-                             Introduce, MmHeartbeat, CloseLobby, MmError, ConnectRequest,
-                             ConnectAccept, ConnectReject, Chat, PlayerJoined, PlayerLeft, Leave>;
+                             Introduce, MmHeartbeat, CloseLobby, MmError, RelayPacket,
+                             ConnectRequest, ConnectAccept, ConnectReject, Chat, PlayerJoined,
+                             PlayerLeft, Leave, Punch, PlayerInput, Snapshot>;
 
 }  // namespace p2p::protocol
