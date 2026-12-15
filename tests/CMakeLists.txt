@@ -18,6 +18,8 @@ add_executable(p2p_tests
     platform/address_test.cpp
     platform/clock_test.cpp
     platform/fd_test.cpp
+    platform/line_reader_test.cpp
+    platform/signal_pipe_test.cpp
     platform/udp_socket_test.cpp
     platform/version_test.cpp
     wire/buffer_test.cpp
@@ -30,10 +32,20 @@ add_executable(p2p_tests
     transport/reliable_receiver_test.cpp
     transport/rtt_test.cpp
     transport/socket_endpoint_test.cpp
-    protocol_test.cpp)
+    protocol/codec_test.cpp
+    matchmaker/lobby_registry_test.cpp
+    matchmaker/matchmaker_server_test.cpp
+    matchmaker/rate_limiter_test.cpp
+    client/direct_chat_test.cpp
+    client/lobby_flow_test.cpp
+    client/options_test.cpp)
 
 target_include_directories(p2p_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(p2p_tests PRIVATE p2p_protocol GTest::gmock GTest::gtest_main)
+target_link_libraries(p2p_tests PRIVATE
+    p2p_client_core
+    p2p_matchmaker_core
+    GTest::gmock
+    GTest::gtest_main)
 p2p_target_defaults(p2p_tests)
 gtest_discover_tests(p2p_tests)
 
@@ -49,16 +61,28 @@ foreach(app IN ITEMS matchmaker peer_client netlab)
     set_tests_properties(cli.${app}.help PROPERTIES
         PASS_REGULAR_EXPRESSION "usage: ${app}")
 
-    add_test(NAME cli.${app}.no_args COMMAND ${app})
-    set_tests_properties(cli.${app}.no_args PROPERTIES
-        PASS_REGULAR_EXPRESSION "not implemented yet")
-
     # Unknown flags must exit non-zero (2).
     add_test(NAME cli.${app}.rejects_unknown_flag COMMAND ${app} --bogus)
     set_tests_properties(cli.${app}.rejects_unknown_flag PROPERTIES WILL_FAIL TRUE)
 endforeach()
 
+add_test(NAME cli.netlab.no_args COMMAND netlab)
+set_tests_properties(cli.netlab.no_args PROPERTIES PASS_REGULAR_EXPRESSION "not implemented yet")
+add_test(NAME cli.peer_client.requires_headless COMMAND peer_client)
+set_tests_properties(cli.peer_client.requires_headless PROPERTIES PASS_REGULAR_EXPRESSION "run with --headless")
+add_test(NAME cli.peer_client.needs_a_mode COMMAND peer_client --headless)
+set_tests_properties(cli.peer_client.needs_a_mode PROPERTIES PASS_REGULAR_EXPRESSION "nothing to do")
+
 add_test(NAME cli.udp_echo.help COMMAND udp_echo --help)
 set_tests_properties(cli.udp_echo.help PROPERTIES PASS_REGULAR_EXPRESSION "usage: udp_echo")
 add_test(NAME cli.udp_echo.rejects_bad_args COMMAND udp_echo send not-an-address hi)
 set_tests_properties(cli.udp_echo.rejects_bad_args PROPERTIES WILL_FAIL TRUE)
+
+# ---------------------------------------------------------------------------
+# End-to-end: real processes over loopback UDP (Phase 3 and 4 exit criteria).
+# ---------------------------------------------------------------------------
+foreach(scenario IN ITEMS direct lobby)
+    add_test(NAME e2e.${scenario}
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/e2e/run.sh" "${PROJECT_BINARY_DIR}" ${scenario})
+    set_tests_properties(e2e.${scenario} PROPERTIES TIMEOUT 60 PASS_REGULAR_EXPRESSION "^PASS")
+endforeach()

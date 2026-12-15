@@ -1,0 +1,181 @@
+#pragma once
+
+// A tiny simulated world for app-level tests: matchmaker and clients on an
+// in-memory network, driven by a FakeClock. Each node runs the same
+// receive → update → events → tick sequence as the real main loops.
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "client/app.hpp"
+#include "matchmaker/matchmaker_server.hpp"
+#include "platform/clock.hpp"
+#include "protocol/send.hpp"
+#include "support/memory_network.hpp"
+#include "transport/endpoint.hpp"
+#include "transport/net_sim.hpp"
+
+namespace p2p::test {
+
+/// Address + network stack (MemoryIo → optional NetSim → Endpoint).
+class NetNode {
+public:
+    NetNode(MemoryNetwork& net, platform::Address address,
+            std::optional<transport::NetSimConfig> sim = std::nullopt)
+        : address_{address},
+          io_{net, address},
+          netsim_{sim ? std::make_unique<transport::NetSim>(io_, *sim) : nullptr},
+          endpoint_{netsim_ ? static_cast<transport::PacketIo&>(*netsim_) : io_} {}
+
+    [[nodiscard]] const platform::Address& address() const noexcept { return address_; }
+    transport::Endpoint& endpoint() noexcept { return endpoint_; }
+
+private:
+    platform::Address address_;
+    MemoryIo io_;
+    std::unique_ptr<transport::NetSim> netsim_;
+    transport::Endpoint endpoint_;
+};
+
+class MatchmakerNode {
+public:
+    MatchmakerNode(MemoryNetwork& net, platform::Address address,
+                   matchmaker::MatchmakerConfig config = {})
+        : node_{net, address},
+          server_{config,
+                  [this](const platform::Address& to, const protocol::Message& m) {
+                      protocol::send_raw(node_.endpoint(), to, m);
+                  },
+                  [this](std::string_view line) { log_.emplace_back(line); }, 1234} {}
+
+    void step(platform::TimePoint now) {
+        node_.endpoint().receive_all(now);
+        node_.endpoint().update(now);
+        for (const auto& e : node_.endpoint().drain_events()) {
+            if (const auto* raw = std::get_if<transport::event::RawPacket>(&e)) {
+                server_.handle(raw->from, raw->type, raw->payload, now);
+            }
+        }
+        server_.sweep(now);
+    }
+
+    [[nodiscard]] const platform::Address& address() const noexcept { return node_.address(); }
+    matchmaker::MatchmakerServer& server() noexcept { return server_; }
+    [[nodiscard]] const std::vector<std::string>& log() const noexcept { return log_; }
+
+private:
+    NetNode node_;
+    matchmaker::MatchmakerServer server_;
+    std::vector<std::string> log_;
+};
+
+class ClientNode {
+public:
+    ClientNode(MemoryNetwork& net, platform::Address address, std::string name,
+               std::optional<platform::Address> matchmaker,
+               std::optional<transport::NetSimConfig> sim = std::nullopt)
+        : node_{net, address, sim},
+          app_{node_.endpoint(),
+               client::AppConfig{.name = std::move(name), .matchmaker = matchmaker, .private_address = address},
+               [this](client::LogLine line) { log_.push_back(std::move(line)); }} {}
+
+    void step(platform::TimePoint now) {
+        if (stopped_) {
+            return;
+        }
+        node_.endpoint().receive_all(now);
+        node_.endpoint().update(now);
+        for (const auto& e : node_.endpoint().drain_events()) {
+            app_.on_event(e, now);
+        }
+        app_.tick(now);
+    }
+
+    /// Simulates the process being killed: it stops running entirely.
+    void kill() noexcept { stopped_ = true; }
+
+    client::App& app() noexcept { return app_; }
+    transport::Endpoint& endpoint() noexcept { return node_.endpoint(); }
+    [[nodiscard]] const platform::Address& address() const noexcept { return node_.address(); }
+    [[nodiscard]] const std::vector<client::LogLine>& log() const noexcept { return log_; }
+
+    /// Whether any log line contains `text`.
+    [[nodiscard]] bool saw(std::string_view text) const {
+        return std::ranges::any_of(log_, [&](const auto& l) { return l.text.find(text) != std::string::npos; });
+    }
+    [[nodiscard]] std::size_t count(std::string_view text) const {
+        return static_cast<std::size_t>(std::ranges::count_if(
+            log_, [&](const auto& l) { return l.text.find(text) != std::string::npos; }));
+    }
+    /// All log lines, for failure messages.
+    [[nodiscard]] std::string dump() const {
+        std::string out;
+        for (const auto& l : log_) {
+            out += "    " + l.text + "\n";
+        }
+        return out;
+    }
+
+private:
+    NetNode node_;
+    client::App app_;
+    std::vector<client::LogLine> log_;
+    bool stopped_ = false;
+};
+
+/// Steps everything in lockstep on a shared FakeClock.
+class World {
+public:
+    MemoryNetwork net;
+    platform::FakeClock clock;
+
+    MatchmakerNode& add_matchmaker(platform::Address address) {
+        matchmakers_.push_back(std::make_unique<MatchmakerNode>(net, address));
+        return *matchmakers_.back();
+    }
+
+    ClientNode& add_client(platform::Address address, std::string name,
+                           std::optional<platform::Address> matchmaker,
+                           std::optional<transport::NetSimConfig> sim = std::nullopt) {
+        clients_.push_back(std::make_unique<ClientNode>(net, address, std::move(name), matchmaker, sim));
+        return *clients_.back();
+    }
+
+    void run(platform::Duration duration, platform::Duration step = std::chrono::milliseconds{5}) {
+        const auto end = clock.now() + duration;
+        while (clock.now() < end) {
+            tick(step);
+        }
+    }
+
+    template <typename Pred>
+    bool run_until(Pred done, platform::Duration limit,
+                   platform::Duration step = std::chrono::milliseconds{5}) {
+        const auto end = clock.now() + limit;
+        while (!done() && clock.now() < end) {
+            tick(step);
+        }
+        return done();
+    }
+
+    [[nodiscard]] platform::TimePoint now() const { return clock.now(); }
+
+private:
+    void tick(platform::Duration step) {
+        clock.advance(step);
+        for (auto& m : matchmakers_) {
+            m->step(clock.now());
+        }
+        for (auto& c : clients_) {
+            c->step(clock.now());
+        }
+    }
+
+    std::vector<std::unique_ptr<MatchmakerNode>> matchmakers_;
+    std::vector<std::unique_ptr<ClientNode>> clients_;
+};
+
+}  // namespace p2p::test
