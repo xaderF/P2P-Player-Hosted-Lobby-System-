@@ -68,6 +68,8 @@ namespace p2p::client {
             return "closed by peer";
         case transport::CloseReason::LocalClosed:
             return "closed";
+        case transport::CloseReason::Replaced:
+            return "reconnected";
     }
     return "unknown";
 }

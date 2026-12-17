@@ -18,6 +18,7 @@ TEST(PacketHeader, EncodesExactLayout) {
         .seq = 0x0102,
         .ack = 0x0304,
         .ack_bits = 0xA0B0C0D0,
+        .salt = 0x11223344,
     };
     std::array<std::byte, kHeaderSize> buf{};
     BufferWriter w{buf};
@@ -32,6 +33,7 @@ TEST(PacketHeader, EncodesExactLayout) {
         0x01, 0x02,              // seq
         0x03, 0x04,              // ack
         0xA0, 0xB0, 0xC0, 0xD0,  // ack_bits
+        0x11, 0x22, 0x33, 0x44,  // salt
     });
     EXPECT_TRUE(std::ranges::equal(w.written(), expected));
 }
@@ -63,7 +65,7 @@ TEST(PacketHeader, RejectsShortPackets) {
 }
 
 TEST(PacketHeader, RejectsBadMagic) {
-    auto data = bytes({0x50, 0x33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    auto data = bytes({0x50, 0x33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
     BufferReader r{data};
     const auto decoded = read_header(r);
     ASSERT_FALSE(decoded.has_value());

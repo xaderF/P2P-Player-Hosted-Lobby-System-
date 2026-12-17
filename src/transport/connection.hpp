@@ -39,6 +39,7 @@ enum class CloseReason : std::uint8_t {
     Timeout,         ///< Went silent for `timeout` while Connected.
     RemoteClosed,    ///< Peer sent Disconnect.
     LocalClosed,     ///< close() was called.
+    Replaced,        ///< The peer reconnected from the same address with a new salt.
 };
 
 struct ConnectionConfig {
@@ -63,14 +64,20 @@ struct ConnectionStats {
     std::uint64_t reliable_acked = 0;
     std::uint64_t duplicates_dropped = 0;  ///< Reliable messages already delivered.
     std::uint64_t stale_dropped = 0;       ///< Unreliable packets older than the newest.
+    std::uint64_t wrong_salt = 0;          ///< Packets for another connection (dropped).
 };
 
 class Connection {
   public:
     using SendFn = std::function<void(std::span<const std::byte>)>;
 
+    /// `salt` identifies this connection (PLANNING.md §3): the connecting
+    /// side picks it at random, the accepting side copies it from the Hello.
+    /// Every packet sent carries it, and packets carrying any other salt
+    /// are dropped, so a peer that reconnects from the same address can't
+    /// be mistaken for the old connection.
     Connection(platform::Address peer, ConnectionState initial, const ConnectionConfig& config,
-               SendFn send, platform::TimePoint now);
+               SendFn send, platform::TimePoint now, std::uint32_t salt = 0);
 
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
@@ -107,6 +114,7 @@ class Connection {
     // --- inspection ----------------------------------------------------------
 
     [[nodiscard]] const platform::Address& peer() const noexcept { return peer_; }
+    [[nodiscard]] std::uint32_t salt() const noexcept { return salt_; }
     [[nodiscard]] ConnectionState state() const noexcept { return state_; }
     [[nodiscard]] CloseReason close_reason() const noexcept { return close_reason_; }
     [[nodiscard]] platform::Duration rtt() const noexcept { return rtt_.smoothed(); }
@@ -146,6 +154,7 @@ class Connection {
     void close_with(CloseReason reason) noexcept;
 
     platform::Address peer_;
+    std::uint32_t salt_;
     ConnectionConfig config_;
     SendFn send_;
 

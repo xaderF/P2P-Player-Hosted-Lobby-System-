@@ -18,8 +18,10 @@ bool valid_user_message(std::uint8_t type, std::span<const std::byte> payload) {
 }  // namespace
 
 Connection::Connection(platform::Address peer, ConnectionState initial,
-                       const ConnectionConfig& config, SendFn send, platform::TimePoint now)
+                       const ConnectionConfig& config, SendFn send, platform::TimePoint now,
+                       std::uint32_t salt)
     : peer_{peer},
+      salt_{salt},
       config_{config},
       send_{std::move(send)},
       state_{initial},
@@ -76,6 +78,12 @@ void Connection::close(platform::TimePoint now) {
 void Connection::on_packet(const wire::PacketHeader& header, std::span<const std::byte> body,
                            platform::TimePoint now, std::vector<Delivery>& out) {
     if (state_ == ConnectionState::Closed) {
+        return;
+    }
+    // Not for this connection: an old connection from the same address, or
+    // a forgery. Drop it before it can touch acks, timers or the handshake.
+    if (header.salt != salt_) {
+        ++stats_.wrong_salt;
         return;
     }
 
@@ -184,6 +192,7 @@ void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
         .seq = next_seq_,
         .ack = received_.ack(),
         .ack_bits = received_.ack_bits(),
+        .salt = salt_,
     };
 
     std::array<std::byte, kMaxConnectionPacketSize> buffer{};

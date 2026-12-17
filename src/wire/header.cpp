@@ -9,6 +9,7 @@ void write_header(BufferWriter& out, const PacketHeader& header) noexcept {
     out.write_u16(header.seq);
     out.write_u16(header.ack);
     out.write_u32(header.ack_bits);
+    out.write_u32(header.salt);
 }
 
 std::expected<PacketHeader, HeaderError> read_header(BufferReader& in) noexcept {
@@ -24,6 +25,7 @@ std::expected<PacketHeader, HeaderError> read_header(BufferReader& in) noexcept 
     header.seq = in.read_u16();
     header.ack = in.read_u16();
     header.ack_bits = in.read_u32();
+    header.salt = in.read_u32();
     return header;
 }
 

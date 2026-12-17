@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <span>
 #include <unordered_map>
 #include <variant>
@@ -58,12 +59,16 @@ struct EndpointConfig {
     bool accept_incoming = false;
     std::size_t max_connections = 8;
     ConnectionConfig connection{};
+    /// Seed for connection salts. 0 = seed from std::random_device. Tests
+    /// may fix it for reproducibility.
+    std::uint32_t salt_seed = 0;
 };
 
 struct EndpointStats {
     std::uint64_t invalid_packets = 0;   ///< Too short or bad magic.
     std::uint64_t unknown_senders = 0;   ///< Not connected and not an acceptable Hello.
     std::uint64_t oversize_packets = 0;  ///< Larger than kMaxPacketSize.
+    std::uint64_t replaced = 0;          ///< Connections replaced by a Hello with a new salt.
 };
 
 class Endpoint {
@@ -109,7 +114,8 @@ class Endpoint {
 
   private:
     Connection& add_connection(const platform::Address& peer, ConnectionState initial,
-                               platform::TimePoint now);
+                               platform::TimePoint now, std::uint32_t salt);
+    [[nodiscard]] std::uint32_t next_salt();
 
     PacketIo& io_;
     EndpointConfig config_;
@@ -117,6 +123,7 @@ class Endpoint {
     std::vector<Event> events_;
     std::vector<Delivery> deliveries_;  // scratch, reused across packets
     EndpointStats stats_;
+    std::mt19937 rng_;
 };
 
 }  // namespace p2p::transport

@@ -106,6 +106,98 @@ class EndpointTest : public ::testing::Test {
 
 // --- connecting -----------------------------------------------------------------
 
+// --- connection salt (PLANNING.md §3) -------------------------------------------
+
+/// Regression (2026-12-16 review): a peer that crashed and restarted on the
+/// same address used to have its new messages falsely acked by the old
+/// connection's ack window and dropped as duplicates, forever.
+TEST_F(EndpointTest, PeerRestartingOnSameAddressGetsAFreshConnection) {
+    Peer host{net, host_addr, host_config()};
+    auto client = std::make_unique<Peer>(net, client_addr, EndpointConfig{.salt_seed = 1});
+
+    client->endpoint->connect(host_addr, clock.now());
+    for (int i = 0; i < 10; ++i) {
+        client->endpoint->send(host_addr, Channel::Reliable, kChat, test::bytes_of("old"),
+                               clock.now());
+    }
+    run({&host, client.get()}, 1s);
+    ASSERT_EQ(host.events_of<event::Message>().size(), 10U);
+
+    // Crash without a Disconnect, and restart on the same port.
+    client = std::make_unique<Peer>(net, client_addr, EndpointConfig{.salt_seed = 2});
+    client->endpoint->connect(host_addr, clock.now());
+    client->endpoint->send(host_addr, Channel::Reliable, kChat, test::bytes_of("new"),
+                           clock.now());
+
+    const bool delivered = run_until(
+        {&host, client.get()},
+        [&] {
+            const auto msgs = host.events_of<event::Message>();
+            return msgs.size() == 11U && test::string_of(msgs.back().payload) == "new";
+        },
+        2s);
+    EXPECT_TRUE(delivered);
+
+    // The host saw the old connection end and a new one begin.
+    const auto dc = host.events_of<event::Disconnected>();
+    ASSERT_EQ(dc.size(), 1U);
+    EXPECT_EQ(dc[0].reason, CloseReason::Replaced);
+    EXPECT_EQ(host.events_of<event::Connected>().size(), 2U);
+    EXPECT_EQ(host.endpoint->stats().replaced, 1U);
+    EXPECT_EQ(client->endpoint->connection(host_addr)->reliable_pending(), 0U);
+}
+
+TEST_F(EndpointTest, PacketsWithTheWrongSaltAreDropped) {
+    Peer host{net, host_addr, host_config()};
+    Peer client{net, client_addr, {}};
+    client.endpoint->connect(host_addr, clock.now());
+    run({&host, &client}, 50ms);
+    ASSERT_EQ(host.endpoint->connection_count(), 1U);
+
+    // A forged packet from the client's address, with a guessed salt.
+    const auto salt = host.endpoint->connection(client_addr)->salt();
+    std::array<std::byte, wire::kHeaderSize + 2> buf{};
+    wire::BufferWriter w{buf};
+    wire::write_header(w, wire::PacketHeader{.type = std::to_underlying(ControlType::Disconnect),
+                                             .salt = salt + 1});
+    net.deliver(client_addr, host_addr, w.written());
+    run({&host, &client}, 50ms);
+
+    EXPECT_EQ(host.endpoint->connection_count(), 1U);  // the forged Disconnect did nothing
+    EXPECT_EQ(host.endpoint->connection(client_addr)->stats().wrong_salt, 1U);
+    EXPECT_TRUE(host.events_of<event::Disconnected>().empty());
+}
+
+TEST_F(EndpointTest, HelloWithoutASaltIsRefused) {
+    Peer host{net, host_addr, host_config()};
+    std::array<std::byte, wire::kHeaderSize> buf{};
+    wire::BufferWriter w{buf};
+    wire::write_header(w, wire::PacketHeader{.type = std::to_underlying(ControlType::Hello)});
+    net.deliver(client_addr, host_addr, w.written());
+    run({&host}, 10ms);
+    EXPECT_EQ(host.endpoint->connection_count(), 0U);
+    EXPECT_EQ(host.endpoint->stats().unknown_senders, 1U);
+}
+
+TEST_F(EndpointTest, EachConnectionGetsItsOwnNonZeroSalt) {
+    Peer host{net, host_addr, host_config()};
+    Peer a{net, client_addr, {}};
+    Peer b{net, Address::from_octets(10, 0, 0, 3, 50000), {}};
+    a.endpoint->connect(host_addr, clock.now());
+    b.endpoint->connect(host_addr, clock.now());
+    run({&host, &a, &b}, 50ms);
+
+    const auto sa = a.endpoint->connection(host_addr)->salt();
+    const auto sb = b.endpoint->connection(host_addr)->salt();
+    EXPECT_NE(sa, 0U);
+    EXPECT_NE(sb, 0U);
+    EXPECT_NE(sa, sb);
+    // The host adopted each client's salt.
+    EXPECT_EQ(host.endpoint->connection(client_addr)->salt(), sa);
+    EXPECT_EQ(host.endpoint->connection(b.addr)->salt(), sb);
+}
+
+
 TEST_F(EndpointTest, HandshakeEmitsConnectedOnBothSides) {
     Peer host{net, host_addr, host_config()};
     Peer client{net, client_addr, {}};

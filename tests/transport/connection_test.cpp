@@ -84,6 +84,36 @@ constexpr auto kDisconnect = std::to_underlying(ControlType::Disconnect);
 
 // --- handshake ---------------------------------------------------------------
 
+TEST_F(ConnectionTest, StalePacketsFromAnOldConnectionDontCompleteTheHandshake) {
+    // A is connecting with salt 7; something with another salt (e.g. a
+    // keep-alive from the peer's old connection) must not count as a reply.
+    a = std::make_unique<Connection>(
+        Address::loopback(2), ConnectionState::Connecting, ConnectionConfig{},
+        [this](std::span<const std::byte> p) { a_out.push_back(decode(p)); }, now, 7);
+    std::vector<Delivery> out;
+    a->on_packet(wire::PacketHeader{.type = std::to_underlying(ControlType::KeepAlive),
+                                    .flags = wire::flag::kHasAck,
+                                    .salt = 99},
+                 {}, now, out);
+    EXPECT_EQ(a->state(), ConnectionState::Connecting);
+    EXPECT_EQ(a->stats().wrong_salt, 1U);
+
+    a->on_packet(wire::PacketHeader{.type = std::to_underlying(ControlType::Ack), .salt = 7}, {},
+                 now, out);
+    EXPECT_EQ(a->state(), ConnectionState::Connected);
+}
+
+TEST_F(ConnectionTest, EveryPacketCarriesTheSalt) {
+    a = std::make_unique<Connection>(
+        Address::loopback(2), ConnectionState::Connecting, ConnectionConfig{},
+        [this](std::span<const std::byte> p) { a_out.push_back(decode(p)); }, now, 0xC0FFEE);
+    a->update(now);
+    ASSERT_FALSE(a_out.empty());
+    for (const auto& p : a_out) {
+        EXPECT_EQ(p.header.salt, 0xC0FFEEU);
+    }
+}
+
 TEST_F(ConnectionTest, HelloRepeatsUntilAnswered) {
     a->update(now);
     EXPECT_EQ(count_type(a_out, kHello), 1U);

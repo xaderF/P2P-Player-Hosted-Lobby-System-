@@ -1,6 +1,7 @@
 #include "transport/endpoint.hpp"
 
 #include <array>
+#include <limits>
 #include <utility>
 
 #include "wire/buffer.hpp"
@@ -8,13 +9,16 @@
 
 namespace p2p::transport {
 
-Endpoint::Endpoint(PacketIo& io, EndpointConfig config) : io_{io}, config_{config} {}
+Endpoint::Endpoint(PacketIo& io, EndpointConfig config)
+    : io_{io},
+      config_{config},
+      rng_{config.salt_seed != 0 ? config.salt_seed : std::random_device{}()} {}
 
 bool Endpoint::connect(const platform::Address& peer, platform::TimePoint now) {
     if (connections_.contains(peer) || connections_.size() >= config_.max_connections) {
         return false;
     }
-    add_connection(peer, ConnectionState::Connecting, now);
+    add_connection(peer, ConnectionState::Connecting, now, next_salt());
     return true;
 }
 
@@ -79,14 +83,26 @@ void Endpoint::receive_all(platform::TimePoint now) {
         }
 
         auto it = connections_.find(got->from);
+        const bool is_hello = header->type == std::to_underlying(ControlType::Hello);
+
+        // A Hello with a new salt from a peer we already know means it
+        // restarted (or its NAT reused the mapping) before the old
+        // connection timed out. The old connection is dead: replace it.
+        if (it != connections_.end() && is_hello && config_.accept_incoming &&
+            header->salt != 0 && header->salt != it->second->salt()) {
+            events_.emplace_back(event::Disconnected{got->from, CloseReason::Replaced});
+            connections_.erase(it);
+            it = connections_.end();
+            ++stats_.replaced;
+        }
+
         if (it == connections_.end()) {
-            const bool is_hello = header->type == std::to_underlying(ControlType::Hello);
-            if (!is_hello || !config_.accept_incoming ||
+            if (!is_hello || header->salt == 0 || !config_.accept_incoming ||
                 connections_.size() >= config_.max_connections) {
                 ++stats_.unknown_senders;
                 continue;
             }
-            add_connection(got->from, ConnectionState::Connected, now);
+            add_connection(got->from, ConnectionState::Connected, now, header->salt);
             events_.emplace_back(event::Connected{got->from});
             it = connections_.find(got->from);
         }
@@ -137,13 +153,18 @@ const Connection* Endpoint::connection(const platform::Address& peer) const {
 }
 
 Connection& Endpoint::add_connection(const platform::Address& peer, ConnectionState initial,
-                                     platform::TimePoint now) {
+                                     platform::TimePoint now, std::uint32_t salt) {
     auto send = [this, peer](std::span<const std::byte> data) { io_.send(peer, data); };
     auto conn =
-        std::make_unique<Connection>(peer, initial, config_.connection, std::move(send), now);
+        std::make_unique<Connection>(peer, initial, config_.connection, std::move(send), now, salt);
     auto& ref = *conn;
     connections_.emplace(peer, std::move(conn));
     return ref;
+}
+
+std::uint32_t Endpoint::next_salt() {
+    std::uniform_int_distribution<std::uint32_t> dist{1, std::numeric_limits<std::uint32_t>::max()};
+    return dist(rng_);  // never 0: 0 marks connectionless packets
 }
 
 }  // namespace p2p::transport
