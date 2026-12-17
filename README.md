@@ -81,17 +81,17 @@ Two executables:
  0               1               2               3
  0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7 0 1 2 3 4 5 6 7
 ├───────────────────────────────┼───────────────┼───────────────┤
-│        magic (0x50 0x32)      │  packet type  │   flags       │
+│        magic (0x50 0x33)      │  packet type  │   flags       │
 ├───────────────────────────────┼───────────────────────────────┤
 │         sequence num          │      ack (latest seq seen)    │
 ├───────────────────────────────┴───────────────────────────────┤
 │              ack bitfield (previous 32 seqs)                  │
 ├───────────────────────────────────────────────────────────────┤
 │        connection salt (random, chosen by the connector)      │
-├───────────────────────────────────────────────────────────────┤
-│                     payload (variable) ...                    │
-└───────────────────────────────────────────────────────────────┘
-  16-byte header · all multi-byte fields big-endian (network order)
+├───────────────────────────────┬───────────────────────────────┘
+│   ack delay (100 µs units)    │   payload (variable) ...
+└───────────────────────────────┘
+  18-byte header · all multi-byte fields big-endian (network order)
 ```
 
 ---

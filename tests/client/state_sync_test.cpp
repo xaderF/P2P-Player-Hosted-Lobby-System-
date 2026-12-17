@@ -9,6 +9,7 @@
 #include <iostream>
 
 #include "game/world.hpp"
+#include "wire/header.hpp"
 #include "protocol/send.hpp"
 #include "support/world.hpp"
 
@@ -229,6 +230,45 @@ TEST_F(StateSyncTest, BandwidthStaysWithinBudget) {
     // Through the relay, a 4-player lobby's host sends 3 * 20 = 60 pkt/s:
     // well inside the matchmaker's 300 pkt/s per-IP relay budget.
     EXPECT_LT(3.0 * down_pps, 300.0);
+}
+
+/// A key press whose INPUT packet is lost reaches the host through the
+/// change repeats (~15 ms later), not the next regular send (50 ms).
+TEST_F(StateSyncTest, ALostKeyPressIsRepeatedQuickly) {
+    start();
+    world.run(200ms);  // settle into the regular 50 ms rhythm
+    bool armed = true;
+    world.net.set_drop([&](const Address& from, const Address&, auto data) {
+        const bool input =
+            data.size() > wire::kHeaderSize &&
+            std::to_integer<std::uint8_t>(data[2]) ==
+                std::to_underlying(protocol::MessageType::PlayerInput) &&
+            std::to_integer<std::uint8_t>(data[wire::kHeaderSize]) == protocol::button::kLeft;
+        if (armed && from == kBob && input) {
+            armed = false;  // lose only the first packet with the press
+            return true;
+        }
+        return false;
+    });
+
+    const float x = truth("bob").x;
+    const auto pressed = world.now();
+    bob->app().set_buttons(protocol::button::kLeft, world.now());
+    ASSERT_TRUE(world.run_until([&] { return truth("bob").x < x; }, 1s));
+    EXPECT_FALSE(armed) << "the first press packet should have been dropped";
+    // Repeat after 15 ms, then at most one 16.7 ms simulation tick.
+    EXPECT_LE(world.now() - pressed, platform::Duration{35ms});
+}
+
+TEST_F(StateSyncTest, AppDeadlinesCoverTheSimulationAndInputs) {
+    start();
+    world.run(100ms);
+    const auto now = world.now();
+    EXPECT_LE(alice->app().next_deadline(), now + game::kTickDuration)
+        << "the host must wake for every simulation step";
+    EXPECT_LE(bob->app().next_deadline(), now + game::kInputInterval);
+    bob->app().set_buttons(protocol::button::kUp, now);
+    EXPECT_EQ(bob->app().next_deadline(), now + game::kInputRepeatGap);
 }
 
 TEST_F(StateSyncTest, InputWithUnknownButtonsIsIgnored) {

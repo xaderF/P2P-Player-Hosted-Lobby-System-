@@ -50,6 +50,10 @@ class HostSession {
     /// reason), broadcasts a snapshot every kTicksPerSnapshot ticks, and
     /// closes connections that were rejected, kicked, or never asked to join.
     void tick(platform::TimePoint now);
+    /// When tick() is next due: the next simulation step.
+    [[nodiscard]] platform::TimePoint next_deadline() const noexcept {
+        return next_tick_ ? *next_tick_ : platform::TimePoint::min();
+    }
 
     /// The host's own held buttons (it plays too).
     void set_local_buttons(std::uint8_t buttons) noexcept;

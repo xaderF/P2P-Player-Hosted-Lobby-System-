@@ -11,6 +11,7 @@
 // bare probe only proves theirs reaches us). If no reply arrives within
 // 3 s, the caller falls back to the relay.
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -39,6 +40,11 @@ class Puncher {
 
     /// Sends due probes and checks the deadline.
     void tick(platform::TimePoint now);
+    /// When tick() next has work (a probe or the timeout); max() once done.
+    [[nodiscard]] platform::TimePoint next_deadline() const noexcept {
+        return status_ == Status::Punching ? std::min(next_probe_, deadline_)
+                                           : platform::TimePoint::max();
+    }
 
     /// Feed every Punch; returns true if it was for this puncher.
     bool on_punch(const platform::Address& from, const protocol::Punch& punch);

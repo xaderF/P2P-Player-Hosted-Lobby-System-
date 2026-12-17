@@ -210,6 +210,23 @@ void App::tick(platform::TimePoint now) {
     }
 }
 
+platform::TimePoint App::next_deadline() const noexcept {
+    auto deadline = platform::TimePoint::max();
+    if (host_) {
+        deadline = std::min(deadline, host_->next_deadline());
+    }
+    if (client_) {
+        deadline = std::min(deadline, client_->next_deadline());
+    }
+    if (join_puncher_) {
+        deadline = std::min(deadline, join_puncher_->next_deadline());
+    }
+    for (const auto& [joiner, hp] : host_punchers_) {
+        deadline = std::min(deadline, hp.puncher.next_deadline());
+    }
+    return deadline;
+}
+
 void App::shutdown(platform::TimePoint now) {
     if (host_) {
         stop_hosting(now);

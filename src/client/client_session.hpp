@@ -58,6 +58,8 @@ class ClientSession {
 
     /// Input resends.
     void tick(platform::TimePoint now);
+    /// When tick() next has an input to send (max() if none).
+    [[nodiscard]] platform::TimePoint next_deadline() const noexcept;
 
     /// Interpolated positions to draw at `now`.
     [[nodiscard]] RoomView room_view(platform::TimePoint now);
@@ -106,6 +108,8 @@ class ClientSession {
     void send_input(platform::TimePoint now);
     std::uint8_t buttons_ = 0;
     std::optional<platform::TimePoint> last_input_;
+    int input_repeats_left_ = 0;  ///< Repeats of the latest change still to send.
+    platform::TimePoint next_input_repeat_{};
     game::Interpolator interp_;
 };
 

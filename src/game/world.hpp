@@ -25,6 +25,12 @@ inline constexpr std::chrono::microseconds kTickDuration{1'000'000 / kTickRate};
 inline constexpr float kTickSeconds = 1.0F / static_cast<float>(kTickRate);
 /// Clients send their held buttons this often, and at once when they change.
 inline constexpr std::chrono::milliseconds kInputInterval{50};
+/// A change is sent again this many times, kInputRepeatGap apart. Each
+/// INPUT carries the whole held state, so a repeat is all the redundancy
+/// a lost press or release needs: it then costs ~15 ms, not a full
+/// kInputInterval. Two tiny extra packets per key change.
+inline constexpr int kInputChangeRepeats = 2;
+inline constexpr std::chrono::milliseconds kInputRepeatGap{15};
 /// Clients draw the room this far behind the newest snapshot: three
 /// snapshot intervals, so movement stays smooth through two consecutive
 /// lost snapshots. At 100 ms (two intervals), a double loss, about every

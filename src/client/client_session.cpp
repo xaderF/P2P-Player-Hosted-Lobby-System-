@@ -184,13 +184,31 @@ void ClientSession::set_buttons(std::uint8_t buttons, platform::TimePoint now) {
     buttons_ = buttons;
     if (changed) {
         send_input(now);
+        input_repeats_left_ = game::kInputChangeRepeats;
+        next_input_repeat_ = now + game::kInputRepeatGap;
     }
 }
 
 void ClientSession::tick(platform::TimePoint now) {
+    if (input_repeats_left_ > 0 && now >= next_input_repeat_) {
+        send_input(now);
+        --input_repeats_left_;
+        next_input_repeat_ = now + game::kInputRepeatGap;
+        return;
+    }
     if (!last_input_ || now - *last_input_ >= game::kInputInterval) {
         send_input(now);
     }
+}
+
+platform::TimePoint ClientSession::next_deadline() const noexcept {
+    if (state_ != State::Joined) {
+        return platform::TimePoint::max();
+    }
+    if (input_repeats_left_ > 0) {
+        return next_input_repeat_;
+    }
+    return last_input_ ? *last_input_ + game::kInputInterval : platform::TimePoint::min();
 }
 
 void ClientSession::send_input(platform::TimePoint now) {

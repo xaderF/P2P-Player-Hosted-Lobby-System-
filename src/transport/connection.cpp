@@ -66,7 +66,7 @@ bool Connection::send_unreliable(std::uint8_t type, std::span<const std::byte> p
     if (state_ != ConnectionState::Connected || !valid_user_message(type, payload)) {
         return false;
     }
-    send_packet(type, 0, std::nullopt, payload, now);
+    send_packet(type, payload, {}, now);
     return true;
 }
 
@@ -120,6 +120,26 @@ void Connection::on_packet(const wire::PacketHeader& header, std::span<const std
     // Hearing anything at all from the peer completes the handshake.
     if (state_ == ConnectionState::Connecting) {
         state_ = ConnectionState::Connected;
+    }
+
+    if (header.type == std::to_underlying(ControlType::Bundle)) {
+        // Several reliable messages; each goes through the receiver exactly
+        // as if it had come alone. Stop at the first malformed entry.
+        wire::BufferReader reader{body};
+        while (reader.remaining() > 0) {
+            const std::uint8_t type = reader.read_u8();
+            const std::uint16_t id = reader.read_u16();
+            const std::size_t length = reader.read_u16();
+            const auto payload = reader.read_bytes(length);
+            if (!reader.ok() || type < kFirstUserType || length > kMaxPayloadSize) {
+                break;
+            }
+            if (reliable_rx_.receive(id, type, payload, out) ==
+                ReliableReceiver::Result::Duplicate) {
+                ++stats_.duplicates_dropped;
+            }
+        }
+        return;
     }
 
     if (header.type < kFirstUserType) {
@@ -227,13 +247,13 @@ platform::TimePoint Connection::next_deadline() const {
 // Internals
 // ---------------------------------------------------------------------------
 
-void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
-                             std::optional<std::uint16_t> message_id,
-                             std::span<const std::byte> payload, platform::TimePoint now) {
+void Connection::send_packet(std::uint8_t type, std::span<const std::byte> body,
+                             const CarriedIds& carried, platform::TimePoint now) {
+    std::uint8_t flags = 0;
     if (received_.any()) {
         flags |= wire::flag::kHasAck;
     }
-    if (message_id) {
+    if (carried.count > 0) {
         flags |= wire::flag::kReliable;
     }
 
@@ -250,10 +270,7 @@ void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
     std::array<std::byte, kMaxConnectionPacketSize> buffer{};
     wire::BufferWriter writer{buffer};
     wire::write_header(writer, header);
-    if (message_id) {
-        writer.write_u16(*message_id);
-    }
-    writer.write_bytes(payload);
+    writer.write_bytes(body);
     assert(writer.ok() && "payload size is validated before reaching send_packet");
 
     sent_.at(next_seq_ % kSentHistory) = SentPacket{
@@ -261,7 +278,8 @@ void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
         .in_use = true,
         .acked = false,
         .sent_at = now,
-        .message_id = message_id,
+        .message_ids = carried.ids,
+        .message_count = carried.count,
     };
     ++next_seq_;
     last_sent_ = now;
@@ -273,7 +291,7 @@ void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
 }
 
 void Connection::send_control(ControlType type, platform::TimePoint now) {
-    send_packet(std::to_underlying(type), 0, std::nullopt, {}, now);
+    send_packet(std::to_underlying(type), {}, {}, now);
 }
 
 void Connection::process_acks(const wire::PacketHeader& header, platform::TimePoint now) {
@@ -298,8 +316,8 @@ void Connection::process_acks(const wire::PacketHeader& header, platform::TimePo
             const auto elapsed = now - sent.sent_at;
             rtt_.add_sample(std::max(platform::Duration::zero(), elapsed - held));
         }
-        if (sent.message_id) {
-            mark_reliable_acked(*sent.message_id);
+        for (std::uint8_t m = 0; m < sent.message_count; ++m) {
+            mark_reliable_acked(sent.message_ids.at(m));
         }
     }
 }
@@ -322,8 +340,14 @@ void Connection::mark_reliable_acked(std::uint16_t id) {
 }
 
 void Connection::send_due_reliables(platform::TimePoint now) {
+    // Everything due goes out together: consecutive due messages share a
+    // packet (a Bundle) while they fit. A join's CONNECT_ACCEPT and
+    // LOBBY_STATE, or a burst of chat, then cost one packet and one ack
+    // instead of one each, and can't arrive half-delivered.
+    std::array<PendingReliable*, ReliableReceiver::kWindow> due{};
+    std::size_t due_count = 0;
     const std::size_t window = std::min(config_.max_reliable_in_flight, pending_.size());
-    for (std::size_t i = 0; i < window; ++i) {
+    for (std::size_t i = 0; i < window && due_count < due.size(); ++i) {
         PendingReliable& msg = pending_[i];
         if (msg.acked) {
             continue;
@@ -331,16 +355,67 @@ void Connection::send_due_reliables(platform::TimePoint now) {
         if (msg.send_count > 0 && now - msg.last_sent < resend_interval(msg)) {
             continue;
         }
-        // Each transmission gets a fresh packet seq; the message id stays
-        // the same so the receiver can de-duplicate.
-        send_packet(msg.type, 0, msg.id, msg.payload, now);
-        if (msg.send_count == 0) {
+        due.at(due_count++) = &msg;
+    }
+
+    constexpr std::size_t kMaxBody = kMaxConnectionPacketSize - wire::kHeaderSize;
+    std::size_t group_start = 0;
+    std::size_t group_bytes = 0;
+    for (std::size_t i = 0; i < due_count; ++i) {
+        const std::size_t entry = kBundleEntryOverhead + due.at(i)->payload.size();
+        const std::size_t count = i - group_start;
+        if (count > 0 && (group_bytes + entry > kMaxBody || count >= kMaxBundleMessages)) {
+            send_reliable_group(std::span{due}.subspan(group_start, count), now);
+            group_start = i;
+            group_bytes = 0;
+        }
+        group_bytes += entry;
+    }
+    if (due_count > group_start) {
+        send_reliable_group(std::span{due}.subspan(group_start, due_count - group_start), now);
+    }
+}
+
+void Connection::send_reliable_group(std::span<PendingReliable* const> group,
+                                     platform::TimePoint now) {
+    std::array<std::byte, kMaxConnectionPacketSize - wire::kHeaderSize> body{};
+    wire::BufferWriter writer{body};
+    CarriedIds carried;
+    std::uint8_t type = 0;
+    if (group.size() == 1) {
+        // Alone: the plain format (no per-entry overhead), so even a
+        // maximum-size message fits.
+        const PendingReliable& msg = *group.front();
+        writer.write_u16(msg.id);
+        writer.write_bytes(msg.payload);
+        type = msg.type;
+    } else {
+        for (const PendingReliable* msg : group) {
+            writer.write_u8(msg->type);
+            writer.write_u16(msg->id);
+            writer.write_u16(static_cast<std::uint16_t>(msg->payload.size()));
+            writer.write_bytes(msg->payload);
+        }
+        type = std::to_underlying(ControlType::Bundle);
+        ++stats_.bundles_sent;
+        stats_.messages_bundled += group.size();
+    }
+    assert(writer.ok() && "groups are sized to fit one packet");
+    for (const PendingReliable* msg : group) {
+        carried.ids.at(carried.count++) = msg->id;
+    }
+
+    // Each transmission gets a fresh packet seq; message ids stay the same
+    // so the receiver can de-duplicate.
+    send_packet(type, writer.written(), carried, now);
+    for (PendingReliable* msg : group) {
+        if (msg->send_count == 0) {
             ++stats_.reliable_sent;
         } else {
             ++stats_.reliable_resent;
         }
-        msg.last_sent = now;
-        ++msg.send_count;
+        msg->last_sent = now;
+        ++msg->send_count;
     }
 }
 

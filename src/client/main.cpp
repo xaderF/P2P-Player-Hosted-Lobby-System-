@@ -11,6 +11,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
@@ -207,11 +208,12 @@ int run(const client::Options& options) {
         }
 #endif
     } else {
-        // Sleep until a packet or keystroke arrives, or the transport next
-        // has timed work (a resend, heartbeat, timeout or simulated delay).
-        // App timers (matchmaker retries, join deadlines) are coarse, so a
-        // 100 ms cap covers them.
-        while (pump(client::poll_timeout(endpoint.next_deadline(), clock.now()))) {
+        // Sleep until a packet or keystroke arrives, or the transport or app
+        // next has timed work (a resend, heartbeat, timeout, simulated
+        // delay, simulation step, input send or punch probe). Coarse app
+        // timers (matchmaker retries, join deadlines) ride on the 100 ms cap.
+        while (pump(client::poll_timeout(std::min(endpoint.next_deadline(), app.next_deadline()),
+                                         clock.now()))) {
         }
     }
 

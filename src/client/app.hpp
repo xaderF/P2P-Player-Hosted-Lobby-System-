@@ -95,6 +95,11 @@ class App {
 
     /// Matchmaker retries/heartbeats and session housekeeping.
     void tick(platform::TimePoint now);
+    /// The earliest time tick() has fine-grained work: an input repeat,
+    /// the host's next simulation step, or a hole-punch probe. Combine with
+    /// Endpoint::next_deadline() for poll(); coarse timers (matchmaker
+    /// retries, join deadlines) ride on poll_timeout's 100 ms cap.
+    [[nodiscard]] platform::TimePoint next_deadline() const noexcept;
 
     /// Leave politely (Ctrl+C, end of input, /quit).
     void shutdown(platform::TimePoint now);

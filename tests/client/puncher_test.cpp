@@ -128,6 +128,15 @@ TEST_F(PuncherTest, IgnoresStrangersAndOtherLobbies) {
     EXPECT_TRUE(probes_at(kStranger).empty());
 }
 
+TEST_F(PuncherTest, DeadlineIsTheNextProbeUntilDone) {
+    Puncher p{endpoint, kLobby, {kPeerPublic}, now};
+    EXPECT_EQ(p.next_deadline(), now);  // first probe due at once
+    p.tick(now);
+    EXPECT_EQ(p.next_deadline(), now + PuncherConfig{}.interval);
+    p.on_punch(kPeerPublic, protocol::Punch{.lobby_id = kLobby, .reply = true});
+    EXPECT_EQ(p.next_deadline(), platform::TimePoint::max());
+}
+
 TEST_F(PuncherTest, TimesOutAfterThreeSeconds) {
     Puncher p{endpoint, kLobby, {kPeerPublic}, now};
     p.tick(now + 2999ms);

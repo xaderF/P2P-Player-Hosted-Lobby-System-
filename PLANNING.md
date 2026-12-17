@@ -218,17 +218,18 @@ CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, `p2p_
 
 ## 3. Protocol spec (draft)
 
-### Header (16 bytes, network byte order)
+### Header (18 bytes, network byte order)
 | Offset | Size | Field | Notes |
 |---|---|---|---|
-| 0 | 2 | magic | `0x50 0x32` ("P2"). Drop anything that doesn't match. |
+| 0 | 2 | magic | `0x50 0x33`. Drop anything that doesn't match. It doubles as the wire-format version: it was `0x50 0x32` for the 16-byte header, so old and new peers reject each other instead of misreading every field. |
 | 2 | 1 | type | See message table |
 | 3 | 1 | flags | bit0 = reliable, bit1 = relayed, bit2 = connectionless, bit3 = has_ack (`ack`/`ack_bits` are valid), bits 4–7 reserved |
 | 4 | 2 | seq | Per-connection, wraps around. Compare with `seq_greater_than()` (RFC 1982 serial-number arithmetic). |
 | 6 | 2 | ack | Most recent seq received from the remote side |
 | 8 | 4 | ack_bits | Bit *n* set means `ack - 1 - n` was also received |
 | 12 | 4 | salt | Connection salt (below). 0 on connectionless packets |
-| 16 | … | payload | Max total packet size of ~1200 B to stay under typical MTU |
+| 16 | 2 | ack_delay | How long the sender held `ack` before this packet carried it, in 100 µs units; `0xFFFF` = 6.5 s or more (the receiver takes no RTT sample). Same idea as QUIC's ACK Delay |
+| 18 | … | payload | Max total packet size of ~1200 B to stay under typical MTU |
 
 > Note: the original outline had only `seq` and `ack_bitfield`. A bitfield needs an `ack` base sequence to be relative to, so that field was added.
 
@@ -562,6 +563,9 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-16 | The host probes each joiner too, but only the joiner chooses the path | The host's outgoing probes are what open its NAT; letting one side decide avoids the two sides picking different paths |
 | 2026-12-16 | `RelayIo` sits above `NetSim` in the client stack | Relayed traffic gets the simulated loss and lag too, so `--simulate-*` tests the relay path |
 | 2026-12-16 | NAT behavior is modeled in `MemoryNetwork` (cone and symmetric, no hairpin) | Punching and relay fallback run in CI in milliseconds; real routers stay a manual test |
+| 2026-12-17 | Resend timeout = RTT mean + 4 × deviation (RFC 6298), doubling per resend up to 300 ms (never below the base timeout) | 1.5 × mean resent too early on jittery links and stormed during outages. The ceiling is low because the reliable channel is ordered: measured over 200 loss seeds, 500 ms and 1 s ceilings stalled chat long enough to fail 1–2%; 300 ms matched the old reliability |
+| 2026-12-17 | Header grows to 18 bytes for `ack_delay`; magic becomes `0x5033`, protocol version 2 | RTT samples counted the peer's silence whenever its prompt ack was lost and a heartbeat carried it later: a 70 ms link measured 563 ± 749 ms, which the deviation term turned into multi-second resends. Subtracting the reported hold time fixes it at the source |
+| 2026-12-17 | Chat is rate-limited on both sides: client 5/s burst 10, host 5/s burst 20 | The host can only judge rate by arrival time, and a stall releases its backlog at once: honest players lost lines. Clients now pace themselves (instant feedback), and the host's larger burst only matters for modified clients |
 | 2026-12-16 | Interpolation delay 150 ms, not 100 ms | Measured: 100 ms stalled and jumped on two lost snapshots in a row, which at 10% loss per hop happens every few seconds. 150 ms covers two (§4, Phase 6 finding) |
 | 2026-12-16 | Simulate at 60 Hz, snapshot at 20 Hz | Movement stays fine-grained on the host while snapshots stay at ~1.4 KB/s per client |
 | 2026-12-16 | raylib is an opt-in build (`P2P_BUILD_UI`), confined to `ui/window.cpp` | CI and headless use never download or compile it; every test runs without a display |

@@ -23,7 +23,14 @@ enum class ControlType : std::uint8_t {
     Disconnect = 0x03,  ///< Polite goodbye (sent a few times, unreliably).
     Ack = 0x04,         ///< Pure acknowledgement. Never acked itself, so two
                         ///< peers can't end up acking each other's acks forever.
+    Bundle = 0x05,      ///< Several reliable messages in one packet. Body:
+                        ///< entries of [type u8][id u16][length u16][payload].
 };
+
+/// Bytes each message adds inside a Bundle (type, id, length).
+inline constexpr std::size_t kBundleEntryOverhead = 5;
+/// Most messages one Bundle carries (and one packet's ack can ack).
+inline constexpr std::size_t kMaxBundleMessages = 16;
 
 inline constexpr std::uint8_t kFirstUserType = 0x10;
 

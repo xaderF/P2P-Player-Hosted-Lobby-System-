@@ -76,6 +76,8 @@ struct ConnectionStats {
     std::uint64_t bytes_received = 0;
     std::uint64_t reliable_sent = 0;    ///< First transmissions.
     std::uint64_t reliable_resent = 0;  ///< Retransmissions.
+    std::uint64_t bundles_sent = 0;     ///< Packets carrying several reliable messages.
+    std::uint64_t messages_bundled = 0;  ///< Reliable transmissions that went in a bundle.
     std::uint64_t reliable_acked = 0;
     std::uint64_t duplicates_dropped = 0;  ///< Reliable messages already delivered.
     std::uint64_t stale_dropped = 0;       ///< Unreliable packets older than the newest.
@@ -151,7 +153,15 @@ class Connection {
         bool in_use = false;
         bool acked = false;
         platform::TimePoint sent_at{};
-        std::optional<std::uint16_t> message_id;
+        /// Reliable messages this packet carried (one, or a bundle's worth).
+        std::array<std::uint16_t, kMaxBundleMessages> message_ids{};
+        std::uint8_t message_count = 0;
+    };
+
+    /// The reliable message ids one outgoing packet carries.
+    struct CarriedIds {
+        std::array<std::uint16_t, kMaxBundleMessages> ids{};
+        std::uint8_t count = 0;
     };
 
     struct PendingReliable {
@@ -166,8 +176,13 @@ class Connection {
     static constexpr std::size_t kSentHistory = 1024;
     static constexpr int kDisconnectRepeats = 3;
 
-    void send_packet(std::uint8_t type, std::uint8_t flags, std::optional<std::uint16_t> message_id,
-                     std::span<const std::byte> payload, platform::TimePoint now);
+    /// Sends one packet. `body` follows the header as is; `carried` lists
+    /// the reliable messages in it (and marks the packet reliable).
+    void send_packet(std::uint8_t type, std::span<const std::byte> body,
+                     const CarriedIds& carried, platform::TimePoint now);
+    /// Sends `group` (due reliable messages, in order) as one packet: the
+    /// plain single-message format for one, a Bundle for several.
+    void send_reliable_group(std::span<PendingReliable* const> group, platform::TimePoint now);
     void send_control(ControlType type, platform::TimePoint now);
     void process_acks(const wire::PacketHeader& header, platform::TimePoint now);
     void mark_reliable_acked(std::uint16_t id);
