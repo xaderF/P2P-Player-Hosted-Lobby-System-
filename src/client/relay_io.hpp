@@ -32,6 +32,9 @@ class RelayIo final : public transport::PacketIo {
     void send(const platform::Address& to, std::span<const std::byte> data) override;
     std::optional<transport::Received> receive(std::span<std::byte> buffer) override;
     void update(platform::TimePoint now) override { inner_.update(now); }
+    [[nodiscard]] platform::TimePoint next_deadline() const override {
+        return inner_.next_deadline();
+    }
 
     /// Route traffic for `peer` through the matchmaker (false: direct again).
     void set_relayed(const platform::Address& peer, bool relayed);

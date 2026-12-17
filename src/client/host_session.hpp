@@ -30,7 +30,12 @@ class HostSession {
     /// Handles connection events. RawPackets (matchmaker traffic) are ignored.
     void on_event(const transport::Event& event, platform::TimePoint now);
 
-    /// Closes connections that were rejected but never hung up.
+    /// How long a new connection may take to send CONNECT_REQUEST before
+    /// it is dropped, so a silent peer can't hold a connection slot.
+    static constexpr auto kJoinDeadline = std::chrono::seconds{5};
+
+    /// Closes connections that were rejected but never hung up, and ones
+    /// that never asked to join.
     void tick(platform::TimePoint now);
 
     /// The host's own chat line.
@@ -40,6 +45,7 @@ class HostSession {
     void close(platform::TimePoint now);
 
     void set_password_hash(std::uint32_t hash) noexcept { password_hash_ = hash; }
+    [[nodiscard]] std::uint32_t password_hash() const noexcept { return password_hash_; }
 
     /// Players in the lobby, host included.
     [[nodiscard]] std::uint8_t player_count() const noexcept;
@@ -76,6 +82,8 @@ class HostSession {
     std::unordered_map<platform::Address, Player> players_;
     /// Rejected connections and when to drop them if they don't hang up.
     std::map<platform::Address, platform::TimePoint> rejected_;
+    /// Connected but not yet asked to join, and when to give up on them.
+    std::map<platform::Address, platform::TimePoint> unadmitted_;
 };
 
 }  // namespace p2p::client

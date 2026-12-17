@@ -172,6 +172,42 @@ void Connection::update(platform::TimePoint now) {
     }
 }
 
+platform::TimePoint Connection::next_deadline() const {
+    using platform::TimePoint;
+    switch (state_) {
+        case ConnectionState::Closed:
+            return TimePoint::max();
+
+        case ConnectionState::Connecting: {
+            const auto hello = last_sent_ ? *last_sent_ + config_.hello_interval : TimePoint::min();
+            return std::min(hello, created_at_ + config_.timeout);
+        }
+
+        case ConnectionState::Connected: {
+            if (ack_pending_) {
+                return TimePoint::min();
+            }
+            auto deadline = last_heard_ + config_.timeout;
+            deadline = std::min(deadline, last_sent_ ? *last_sent_ + config_.heartbeat_interval
+                                                     : TimePoint::min());
+            const auto resend_after = resend_interval();
+            const std::size_t window = std::min(config_.max_reliable_in_flight, pending_.size());
+            for (std::size_t i = 0; i < window; ++i) {
+                const PendingReliable& msg = pending_[i];
+                if (msg.acked) {
+                    continue;
+                }
+                if (msg.send_count == 0) {
+                    return TimePoint::min();  // queued, not sent yet
+                }
+                deadline = std::min(deadline, msg.last_sent + resend_after);
+            }
+            return deadline;
+        }
+    }
+    return TimePoint::max();
+}
+
 // ---------------------------------------------------------------------------
 // Internals
 // ---------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 #include "transport/endpoint.hpp"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <utility>
@@ -141,6 +142,14 @@ void Endpoint::update(platform::TimePoint now) {
         }
     }
     io_.update(now);
+}
+
+platform::TimePoint Endpoint::next_deadline() const {
+    auto deadline = io_.next_deadline();
+    for (const auto& [peer, conn] : connections_) {
+        deadline = std::min(deadline, conn->next_deadline());
+    }
+    return deadline;
 }
 
 std::vector<Event> Endpoint::drain_events() {

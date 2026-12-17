@@ -111,6 +111,11 @@ class Connection {
     /// Call every loop iteration.
     void update(platform::TimePoint now);
 
+    /// The earliest time update() has something to do (a Hello, resend,
+    /// ack, heartbeat or timeout). TimePoint::min() means "now"; max() means
+    /// never (closed). Lets the main loop sleep instead of polling.
+    [[nodiscard]] platform::TimePoint next_deadline() const;
+
     // --- inspection ----------------------------------------------------------
 
     [[nodiscard]] const platform::Address& peer() const noexcept { return peer_; }

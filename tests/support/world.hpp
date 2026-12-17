@@ -2,7 +2,7 @@
 
 // A tiny simulated world for app-level tests: matchmaker and clients on an
 // in-memory network, driven by a FakeClock. Each node runs the same
-// receive → update → events → tick sequence as the real main loops.
+// receive → events → tick → update sequence as the real main loops.
 
 #include <memory>
 #include <optional>
@@ -88,11 +88,14 @@ class ClientNode {
             return;
         }
         node_.endpoint().receive_all(now);
-        node_.endpoint().update(now);
         for (const auto& e : node_.endpoint().drain_events()) {
             app_.on_event(e, now);
         }
         app_.tick(now);
+        node_.endpoint().update(now);
+        for (const auto& e : node_.endpoint().drain_events()) {
+            app_.on_event(e, now);
+        }
     }
 
     /// Simulates the process being killed: it stops running entirely.

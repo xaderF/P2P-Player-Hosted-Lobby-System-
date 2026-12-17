@@ -133,4 +133,15 @@ std::expected<Address, std::error_code> local_address_toward(const Address& remo
     return Address{from_sockaddr(sa).ip(), 0};
 }
 
+Address private_candidate(const Address& bound, const Address& toward) {
+    if (bound.ip() != 0) {
+        return bound;  // bound to a specific interface already
+    }
+    const auto local = local_address_toward(toward);
+    if (!local) {
+        return bound;
+    }
+    return Address{local->ip(), bound.port()};
+}
+
 }  // namespace p2p::platform

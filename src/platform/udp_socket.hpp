@@ -51,4 +51,10 @@ class UdpSocket {
 /// address. Used to report a LAN address for the same-network case.
 std::expected<Address, std::error_code> local_address_toward(const Address& remote);
 
+/// The address to advertise as our private (same-LAN) candidate. A socket
+/// bound to 0.0.0.0 reports 0.0.0.0, which no peer can reach, so take the
+/// IP the OS would use towards `toward` (the matchmaker) and keep the bound
+/// port. Falls back to `bound` if the route can't be determined.
+[[nodiscard]] Address private_candidate(const Address& bound, const Address& toward);
+
 }  // namespace p2p::platform

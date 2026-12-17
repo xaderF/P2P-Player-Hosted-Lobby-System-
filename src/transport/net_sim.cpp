@@ -24,7 +24,9 @@ std::optional<Received> NetSim::receive(std::span<std::byte> buffer) {
     }
 
     // Pull everything the real link has into the simulated incoming queue.
-    std::array<std::byte, wire::kMaxPacketSize> scratch{};
+    // One spare byte, like Endpoint's buffer, so an oversize datagram stays
+    // detectable instead of being truncated to a "valid" size.
+    std::array<std::byte, wire::kMaxPacketSize + 1> scratch{};
     while (auto got = inner_.receive(scratch)) {
         schedule(incoming_, got->from, std::span{scratch}.first(got->size));
     }
@@ -49,6 +51,17 @@ void NetSim::update(platform::TimePoint now) {
         ++stats_.delivered;
     }
     inner_.update(now);
+}
+
+platform::TimePoint NetSim::next_deadline() const {
+    auto deadline = inner_.next_deadline();
+    if (!outgoing_.empty()) {
+        deadline = std::min(deadline, outgoing_.begin()->first);
+    }
+    if (!incoming_.empty()) {
+        deadline = std::min(deadline, incoming_.begin()->first);
+    }
+    return deadline;
 }
 
 void NetSim::schedule(Queue& queue, const platform::Address& address,

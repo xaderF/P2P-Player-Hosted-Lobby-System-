@@ -33,15 +33,20 @@ void HostSession::on_event(const transport::Event& event, platform::TimePoint no
         }
         return;
     }
+    if (const auto* c = std::get_if<transport::event::Connected>(&event)) {
+        // Nothing to do until the peer introduces itself with
+        // ConnectRequest, but don't wait forever.
+        unadmitted_[c->peer] = now + kJoinDeadline;
+        return;
+    }
     if (const auto* dc = std::get_if<transport::event::Disconnected>(&event)) {
         rejected_.erase(dc->peer);
+        unadmitted_.erase(dc->peer);
         const auto reason = dc->reason == transport::CloseReason::Timeout
                                 ? protocol::LeaveReason::TimedOut
                                 : protocol::LeaveReason::Quit;
         remove_player(dc->peer, reason, now);
     }
-    // Connected: nothing to do until the peer introduces itself with
-    // ConnectRequest.
 }
 
 void HostSession::on_message(const platform::Address& from, const protocol::Message& message,
@@ -75,6 +80,7 @@ void HostSession::on_connect_request(const platform::Address& from,
     if (players_.contains(from) || rejected_.contains(from)) {
         return;  // duplicate request
     }
+    unadmitted_.erase(from);
     if (req.version != protocol::kProtocolVersion) {
         reject(from, protocol::RejectReason::VersionMismatch, now);
         return;
@@ -135,6 +141,16 @@ void HostSession::tick(platform::TimePoint now) {
             ++it;
         }
     }
+    for (auto it = unadmitted_.begin(); it != unadmitted_.end();) {
+        if (now >= it->second) {
+            log(LogLine::Kind::Info,
+                "dropped " + it->first.to_string() + " (connected but never asked to join)");
+            endpoint_.disconnect(it->first, now);
+            it = unadmitted_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 bool HostSession::send_chat(std::string_view text, platform::TimePoint now) {
@@ -157,8 +173,12 @@ void HostSession::close(platform::TimePoint now) {
     for (const auto& [addr, deadline] : rejected_) {
         endpoint_.disconnect(addr, now);
     }
+    for (const auto& [addr, deadline] : unadmitted_) {
+        endpoint_.disconnect(addr, now);
+    }
     players_.clear();
     rejected_.clear();
+    unadmitted_.clear();
 }
 
 std::uint8_t HostSession::player_count() const noexcept {

@@ -38,6 +38,13 @@ class PacketIo {
 
     /// Lets time-based implementations (NetSim) release delayed packets.
     virtual void update(platform::TimePoint /*now*/) {}
+
+    /// When update()/receive() next has time-driven work to do (a delayed
+    /// packet falls due). TimePoint::max() if never; a socket only wakes
+    /// the loop by becoming readable.
+    [[nodiscard]] virtual platform::TimePoint next_deadline() const {
+        return platform::TimePoint::max();
+    }
 };
 
 /// PacketIo over a real UDP socket.

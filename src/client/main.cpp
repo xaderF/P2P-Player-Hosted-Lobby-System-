@@ -86,12 +86,16 @@ int run(const client::Options& options) {
                    " ms jitter"});
     }
 
+    // What a peer on our LAN should dial: our real LAN IP, not 0.0.0.0.
+    const auto private_address =
+        options.matchmaker ? platform::private_candidate(*local, *options.matchmaker) : *local;
+
     const platform::SteadyClock clock;
     client::App app{endpoint,
                     client::AppConfig{.name = options.name,
                                       .matchmaker = options.matchmaker,
                                       .max_players = options.max_players,
-                                      .private_address = *local},
+                                      .private_address = private_address},
                     print};
 
     const auto password = protocol::password_hash(options.password);
@@ -115,9 +119,11 @@ int run(const client::Options& options) {
     poller.add(input.fd());
 
     while (!app.finished()) {
-        // Short timeout: resends, heartbeats and simulated latency are all
-        // time-driven, not just packet-driven.
-        if (!poller.wait(10ms)) {
+        // Sleep until a packet or keystroke arrives, or the transport next
+        // has timed work (a resend, heartbeat, timeout or simulated delay).
+        // App timers (matchmaker retries, join deadlines) are coarse, so a
+        // 100 ms cap covers them.
+        if (!poller.wait(client::poll_timeout(endpoint.next_deadline(), clock.now()))) {
             std::cerr << "peer_client: poll failed\n";
             return EXIT_FAILURE;
         }
@@ -129,8 +135,9 @@ int run(const client::Options& options) {
             break;
         }
 
+        // Handle everything first and send last (PLANNING.md §2.4), so
+        // replies go out in this pass with our acks piggybacked on them.
         endpoint.receive_all(now);
-        endpoint.update(now);
         for (const auto& event : endpoint.drain_events()) {
             app.on_event(event, now);
         }
@@ -146,6 +153,11 @@ int run(const client::Options& options) {
         }
 
         app.tick(now);
+        endpoint.update(now);
+        // update() may have found timeouts: report them now, not next pass.
+        for (const auto& event : endpoint.drain_events()) {
+            app.on_event(event, now);
+        }
     }
 
     // Flush goodbyes (Leave, Disconnect, CloseLobby) that were just queued.

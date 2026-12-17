@@ -59,6 +59,10 @@ class MatchmakerClient {
     /// lobby expires anyway if both copies are lost).
     void close_lobby();
 
+    /// Forgets a pending Create, List or Join: no more retries, and a late
+    /// reply is ignored. (Heartbeats aren't requests; this ignores them.)
+    void cancel(Request kind);
+
     void set_player_count(std::uint8_t count) noexcept { player_count_ = count; }
 
     /// Feed every RawPacket; ones not from the matchmaker are ignored.

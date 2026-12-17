@@ -104,6 +104,10 @@ class Endpoint {
     /// flushes the PacketIo.
     void update(platform::TimePoint now);
 
+    /// The earliest time update() has work to do, across every connection
+    /// and the PacketIo (simulated delays). Pass to poll() as a timeout.
+    [[nodiscard]] platform::TimePoint next_deadline() const;
+
     /// Returns and clears the events produced since the last call.
     [[nodiscard]] std::vector<Event> drain_events();
 

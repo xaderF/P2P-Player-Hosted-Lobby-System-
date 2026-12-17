@@ -41,6 +41,7 @@ class NetSim final : public PacketIo {
 
     /// Advances simulated time and releases outgoing packets that are due.
     void update(platform::TimePoint now) override;
+    [[nodiscard]] platform::TimePoint next_deadline() const override;
 
     [[nodiscard]] const NetSimStats& stats() const noexcept { return stats_; }
 

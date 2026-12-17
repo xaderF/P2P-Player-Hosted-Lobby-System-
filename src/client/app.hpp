@@ -23,6 +23,14 @@
 
 namespace p2p::client {
 
+/// How long the main loop may sleep: until `deadline` (from
+/// Endpoint::next_deadline()), clamped to [0, 100 ms]. The cap bounds how
+/// late App's own coarse timers (retries, deadlines) can run.
+/// Rounded up to whole milliseconds (poll()'s unit), so a deadline 0.3 ms
+/// away doesn't turn into a 0 ms busy-loop.
+[[nodiscard]] std::chrono::milliseconds poll_timeout(platform::TimePoint deadline,
+                                                     platform::TimePoint now) noexcept;
+
 struct AppConfig {
     std::string name;
     std::optional<platform::Address> matchmaker;
@@ -102,6 +110,9 @@ class App {
         std::uint32_t password_hash = 0;
     };
     std::optional<JoinByName> join_by_name_;
+    /// Re-registering a lobby the matchmaker forgot (it restarted, or our
+    /// heartbeats were lost): a failure must not stop us hosting.
+    bool relisting_ = false;
     std::uint32_t join_password_hash_ = 0;
 };
 

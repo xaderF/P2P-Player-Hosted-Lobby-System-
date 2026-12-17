@@ -70,6 +70,12 @@ void MatchmakerClient::start(Request kind, protocol::Message message, platform::
         Pending{.request_id = id, .message = std::move(message), .last_sent = now, .attempts = 1};
 }
 
+void MatchmakerClient::cancel(Request kind) {
+    if (kind != Request::Heartbeat) {
+        slot(kind).reset();
+    }
+}
+
 std::optional<MatchmakerClient::Pending>& MatchmakerClient::slot(Request kind) {
     return pending_.at(static_cast<std::size_t>(std::to_underlying(kind)));
 }

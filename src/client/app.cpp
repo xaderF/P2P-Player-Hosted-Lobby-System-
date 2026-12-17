@@ -50,6 +50,18 @@ bool iequals(std::string_view a, std::string_view b) {
 
 }  // namespace
 
+std::chrono::milliseconds poll_timeout(platform::TimePoint deadline,
+                                       platform::TimePoint now) noexcept {
+    constexpr std::chrono::milliseconds kMax{100};
+    if (deadline <= now) {
+        return std::chrono::milliseconds::zero();
+    }
+    if (deadline == platform::TimePoint::max() || deadline - now > kMax) {
+        return kMax;
+    }
+    return std::chrono::ceil<std::chrono::milliseconds>(deadline - now);
+}
+
 App::App(transport::Endpoint& endpoint, AppConfig config, LogSink log)
     : endpoint_{endpoint}, config_{std::move(config)}, log_{std::move(log)} {
     if (config_.matchmaker) {
@@ -286,6 +298,12 @@ void App::cmd_leave(platform::TimePoint now) {
             back_to_idle("lobby closed");
             return;
         case State::Joining:
+            // Stop the request too, or its retries and late reply would
+            // land after we've moved on (maybe to hosting).
+            mm_->cancel(MatchmakerClient::Request::Join);
+            if (join_by_name_) {
+                mm_->cancel(MatchmakerClient::Request::List);
+            }
             join_by_name_.reset();
             back_to_idle("join cancelled");
             return;
@@ -313,6 +331,7 @@ void App::handle_matchmaker_results(platform::TimePoint now) {
                 if constexpr (std::is_same_v<T, MatchmakerClient::Created>) {
                     info("lobby '" + lobby_name_ + "' is listed (id " + std::to_string(r.lobby_id) +
                          ")");
+                    relisting_ = false;
                 } else if constexpr (std::is_same_v<T, MatchmakerClient::Listed>) {
                     on_listed(r.list, now);
                 } else if constexpr (std::is_same_v<T, MatchmakerClient::Introduced>) {
@@ -321,6 +340,9 @@ void App::handle_matchmaker_results(platform::TimePoint now) {
                     switch (r.request) {
                         case MatchmakerClient::Request::Create:
                             error("could not list the lobby: " + r.reason);
+                            if (std::exchange(relisting_, false)) {
+                                break;  // keep hosting; players can still chat
+                            }
                             if (host_ && host_->player_count() == 1) {
                                 stop_hosting(now);
                                 back_to_idle("not hosting");
@@ -334,12 +356,23 @@ void App::handle_matchmaker_results(platform::TimePoint now) {
                             }
                             break;
                         case MatchmakerClient::Request::Join:
+                            if (state_ != State::Joining) {
+                                break;  // cancelled meanwhile (/leave)
+                            }
                             error("could not join: " + r.reason);
                             back_to_idle("join cancelled");
                             break;
                         case MatchmakerClient::Request::Heartbeat:
-                            error("the matchmaker dropped our lobby (" + r.reason +
-                                  "); /create it again to relist");
+                            if (!host_ || lobby_name_.empty()) {
+                                break;
+                            }
+                            // The matchmaker restarted, or our lobby expired.
+                            // We know everything needed to list it again.
+                            info("the matchmaker lost our lobby (" + r.reason +
+                                 "); registering it again");
+                            relisting_ = true;
+                            mm_->create(lobby_name_, config_.max_players, host_->password_hash(),
+                                        config_.private_address, now);
                             break;
                     }
                 }
