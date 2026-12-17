@@ -8,7 +8,7 @@ Working document for design decisions, the protocol spec, milestones, and open q
 
 **Options considered:** C, C++20, Rust, Go.
 
-**Chosen: C++20, using raw POSIX sockets.** The build compiles in C++23 mode so `std::expected` is available; see the decision log.
+**Chosen: C++ compiled as C++23, using raw POSIX sockets.** The code is written in a C++20 style; C++23 mode is there for `std::expected` (see the decision log). The table compares C++20 because that was the baseline when the choice was made.
 
 | | C | C++20 | Rust | Go |
 |---|---|---|---|---|
@@ -114,9 +114,8 @@ The matchmaker and the client share this layer, which makes it the fuzzing targe
 | Type | Responsibility |
 |---|---|
 | `LobbyRegistry` | Maps `lobby_id` to `Lobby{name, host_public, host_private, max, count, locked, password_hash, last_heartbeat}`. Supports search, pagination, and an expiry sweep. |
-| `Introducer` | Handles `JOIN_LOBBY`: checks the password and capacity, then sends `INTRODUCE` to both peers. |
-| `Relay` | Holds address-to-address relay pairs and forwards `RELAY` packets, with a per-pair bandwidth cap. |
-| `RateLimiter` | A token bucket for each source IP |
+| `MatchmakerServer` | Handles every request. Introduction (`JOIN_LOBBY`: check password and capacity, then `INTRODUCE` both peers) and relay forwarding both live here rather than in separate `Introducer`/`Relay` types. The relay only forwards between pairs it introduced, refreshes a pair on traffic, forgets it after 30 s idle, and keeps at most 4096 pairs. |
+| `RateLimiter` | A token bucket for each source IP. Requests and relay traffic use separate buckets (10/s burst 20, and 300/s burst 600). |
 | `main` | A single-threaded `poll` loop over the socket and the `SignalPipe` |
 
 Matchmaker traffic is connectionless request/response. The client retries on timeout, so the matchmaker never keeps per-client `Connection` state.
@@ -126,7 +125,8 @@ Matchmaker traffic is connectionless request/response. The client retries on tim
 |---|---|
 | `App` | The top-level state machine (§2.3) and the main loop (§2.4) |
 | `MatchmakerClient` | `CREATE`/`LIST`/`JOIN`/`MM_HEARTBEAT` with retries and timeouts |
-| `Puncher` | Takes candidate addresses (public and private), sends `PUNCH` until one gets through or it times out, and returns either `Direct(addr)` or `NeedRelay` |
+| `Puncher` | Takes candidate addresses (public and private), sends `PUNCH` every 50 ms until one gets through or 3 s pass, and ends as `Direct(addr)` or `TimedOut` (fall back to the relay) |
+| `RelayIo` | A `PacketIo` decorator. For peers marked as relayed, it wraps outgoing packets in a `RELAY` envelope to the matchmaker and unwraps incoming ones, so `Endpoint` and `Connection` don't know a relay is involved |
 | `HostSession` | The authority. It owns the true `LobbyModel` and `WorldState`, validates every incoming command, runs the 20 Hz tick, and broadcasts `SNAPSHOT` and `LOBBY_STATE`. |
 | `ClientSession` | Sends `INPUT` and commands, and applies `LOBBY_STATE` and snapshots to its local mirror |
 | `LobbyModel` | Roster (id, name, color, ready), `host_id`, chat log, privacy, and phase (`Waiting` or `Playing`) |
