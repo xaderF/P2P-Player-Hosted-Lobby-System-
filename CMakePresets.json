@@ -37,6 +37,17 @@
         "CMAKE_BUILD_TYPE": "Release",
         "P2P_BUILD_UI": "ON"
       }
+    },
+    {
+      "name": "fuzz",
+      "displayName": "libFuzzer targets (ASan + UBSan; needs a clang with libFuzzer, e.g. CXX=clang++)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "P2P_ENABLE_SANITIZERS": "ON",
+        "P2P_FUZZ": "ON",
+        "P2P_BUILD_TESTS": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -51,6 +62,10 @@
     {
       "name": "ui",
       "configurePreset": "ui"
+    },
+    {
+      "name": "fuzz",
+      "configurePreset": "fuzz"
     }
   ],
   "testPresets": [

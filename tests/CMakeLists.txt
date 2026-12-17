@@ -48,12 +48,14 @@ add_executable(p2p_tests
     client/puncher_test.cpp
     client/relay_io_test.cpp
     client/resilience_test.cpp
-    client/state_sync_test.cpp)
+    client/state_sync_test.cpp
+    fuzz_replay_test.cpp)
 
 target_include_directories(p2p_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(p2p_tests PRIVATE
     p2p_client_core
     p2p_matchmaker_core
+    p2p_fuzz_targets
     GTest::gmock
     GTest::gtest_main)
 p2p_target_defaults(p2p_tests)

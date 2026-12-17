@@ -1,0 +1,13 @@
+// libFuzzer entry point for p2p::fuzz::decode (see targets.hpp).
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "targets.hpp"
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): libFuzzer's ABI
+    p2p::fuzz::decode(std::span{reinterpret_cast<const std::byte*>(data), size});
+    return 0;
+}
