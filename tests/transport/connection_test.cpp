@@ -289,12 +289,11 @@ TEST_F(ConnectionTest, ResendsBackOffExponentiallyUpToTheCeiling) {
     EXPECT_EQ(gaps[0], 100ms);
     EXPECT_EQ(gaps[1], 200ms);
     EXPECT_EQ(gaps[2], 400ms);
-    EXPECT_EQ(gaps[3], 800ms);
-    for (std::size_t i = 4; i < gaps.size(); ++i) {
-        EXPECT_EQ(gaps[i], 1000ms) << "capped at max_resend_interval";
+    for (std::size_t i = 3; i < gaps.size(); ++i) {
+        EXPECT_EQ(gaps[i], 500ms) << "capped at max_resend_interval";
     }
-    // The old fixed 100 ms would have sent ~40 copies in 4 s.
-    EXPECT_LE(a->stats().reliable_resent, 6U);
+    // A fixed 100 ms would have sent ~40 copies in 4 s.
+    EXPECT_LE(a->stats().reliable_resent, 10U);
 }
 
 TEST_F(ConnectionTest, NextDeadlineFollowsTheBackoff) {

@@ -48,9 +48,13 @@ struct ConnectionConfig {
     platform::Duration timeout = std::chrono::seconds{5};
     /// Bounds on the resend timeout. The timeout itself comes from the RTT
     /// estimate (mean + 4 × deviation) and doubles with each resend of the
-    /// same message, so a loss burst doesn't trigger a resend storm.
+    /// same message, so a loss burst doesn't trigger a resend storm. The
+    /// ceiling is low (TCP's is 60 s) because reliable lobby traffic is a
+    /// trickle and ordered: one message stuck behind a long backoff stalls
+    /// every message after it, which matters far more here than the few
+    /// extra bytes a resend costs.
     platform::Duration min_resend_interval = std::chrono::milliseconds{100};
-    platform::Duration max_resend_interval = std::chrono::seconds{1};
+    platform::Duration max_resend_interval = std::chrono::milliseconds{300};
 
     /// Reliable messages sent but not yet acked. Kept at or below the
     /// 33 packets one ack header can cover, so a single reply acks them all.

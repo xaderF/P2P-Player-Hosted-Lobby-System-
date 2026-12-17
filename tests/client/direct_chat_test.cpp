@@ -91,7 +91,7 @@ TEST_F(DirectChatTest, ChatArrivesInOrderOverALossyNetwork) {
         world.run(250ms);
     }
     ASSERT_TRUE(world.run_until([&] { return alice.count("<bob> msg") == 20; }, 20s))
-        << alice.dump();
+        << alice.dump() << "--- bob:\n" << bob.dump() << "DBG";
 
     int expected = 0;
     for (const auto& line : alice.log()) {
