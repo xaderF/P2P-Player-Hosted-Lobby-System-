@@ -19,6 +19,7 @@ TEST(PacketHeader, EncodesExactLayout) {
         .ack = 0x0304,
         .ack_bits = 0xA0B0C0D0,
         .salt = 0x11223344,
+        .ack_delay = 0x5566,
     };
     std::array<std::byte, kHeaderSize> buf{};
     BufferWriter w{buf};
@@ -27,13 +28,14 @@ TEST(PacketHeader, EncodesExactLayout) {
     ASSERT_EQ(w.size(), kHeaderSize);
 
     const auto expected = bytes({
-        0x50, 0x32,              // magic "P2"
+        0x50, 0x33,              // magic
         0x42,                    // type
         0x09,                    // flags: reliable | has_ack
         0x01, 0x02,              // seq
         0x03, 0x04,              // ack
         0xA0, 0xB0, 0xC0, 0xD0,  // ack_bits
         0x11, 0x22, 0x33, 0x44,  // salt
+        0x55, 0x66,              // ack_delay
     });
     EXPECT_TRUE(std::ranges::equal(w.written(), expected));
 }
@@ -57,7 +59,7 @@ TEST(PacketHeader, RoundTripsAndLeavesReaderAtPayload) {
 }
 
 TEST(PacketHeader, RejectsShortPackets) {
-    const auto data = bytes({0x50, 0x32, 0x10, 0x00, 0x00});
+    const auto data = bytes({0x50, 0x33, 0x10, 0x00, 0x00});
     BufferReader r{data};
     const auto decoded = read_header(r);
     ASSERT_FALSE(decoded.has_value());
@@ -65,7 +67,8 @@ TEST(PacketHeader, RejectsShortPackets) {
 }
 
 TEST(PacketHeader, RejectsBadMagic) {
-    auto data = bytes({0x50, 0x33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    // The previous wire format ("P2", 16-byte header) is refused outright.
+    auto data = bytes({0x50, 0x32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
     BufferReader r{data};
     const auto decoded = read_header(r);
     ASSERT_FALSE(decoded.has_value());

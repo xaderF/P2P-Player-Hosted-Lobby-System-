@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "client/chat_budget.hpp"
 #include "client/lobby_model.hpp"
 #include "client/log.hpp"
 #include "client/room_view.hpp"
@@ -39,7 +40,9 @@ class ClientSession {
 
     void on_event(const transport::Event& event, platform::TimePoint now);
 
-    bool send_chat(std::string_view text, platform::TimePoint now);
+    enum class ChatResult : std::uint8_t { Sent, NotJoined, Invalid, TooFast };
+    /// Sends a chat line, pacing ourselves to kClientChatLimit.
+    ChatResult send_chat(std::string_view text, platform::TimePoint now);
 
     /// Asks the host to mark us (un)ready. The host decides; our copy
     /// changes when its LOBBY_STATE arrives. False if not joined.
@@ -96,6 +99,7 @@ class ClientSession {
     bool have_lobby_ = false;
     bool host_said_goodbye_ = false;
     bool kicked_ = false;
+    std::optional<ChatBudget> chat_budget_;  ///< Starts full on the first line.
     std::string end_reason_;
     LogLine::Kind end_kind_ = LogLine::Kind::Info;
 

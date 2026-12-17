@@ -17,7 +17,7 @@
 
 namespace p2p::protocol {
 
-inline constexpr std::uint8_t kProtocolVersion = 1;
+inline constexpr std::uint8_t kProtocolVersion = 2;
 
 inline constexpr std::size_t kMaxPlayerName = 16;
 inline constexpr std::size_t kMaxLobbyName = 32;

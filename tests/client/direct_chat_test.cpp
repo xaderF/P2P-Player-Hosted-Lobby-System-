@@ -101,6 +101,36 @@ TEST_F(DirectChatTest, ChatArrivesInOrderOverALossyNetwork) {
     }
 }
 
+/// The scenario above on one seed proves little: the transport's resend
+/// timing (RTT estimate, backoff) and the host's chat limiter interact,
+/// and a bad combination only shows on unlucky loss patterns. Sweep seeds.
+/// (2026-12-17: RTT samples inflated by delayed acks, then a stall's
+/// backlog tripping the host's limiter, each failed a few seeds in 200.)
+TEST_F(DirectChatTest, LossyChatHoldsAcrossManyLossPatterns) {
+    for (std::uint32_t seed = 1; seed <= 30; ++seed) {
+        test::World w;
+        const transport::NetSimConfig a{
+            .loss = 0.20, .latency = 30ms, .jitter = 20ms, .seed = seed};
+        auto b = a;
+        b.seed = seed * 7919U;
+        auto& host = w.add_client(kAlice, "alice", std::nullopt, a);
+        host.app().host(0, w.now());
+        auto& guest = w.add_client(kBob, "bob", std::nullopt, b);
+        guest.app().connect(kAlice, 0, w.now());
+        ASSERT_TRUE(w.run_until([&] { return guest.saw("joined the lobby"); }, 5s))
+            << "seed " << seed << "\n"
+            << guest.dump();
+        for (int i = 0; i < 20; ++i) {
+            guest.app().handle_line("msg " + std::to_string(i), w.now());
+            w.run(250ms);
+        }
+        ASSERT_TRUE(w.run_until([&] { return host.count("<bob> msg") == 20; }, 20s))
+            << "seed " << seed << "\n"
+            << host.dump();
+        EXPECT_FALSE(guest.saw("too fast")) << "seed " << seed;
+    }
+}
+
 /// Regression (2026-12-16 review): a peer that connected but never sent
 /// CONNECT_REQUEST held a connection slot for as long as it kept the
 /// connection alive.

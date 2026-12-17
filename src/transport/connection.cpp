@@ -11,6 +11,17 @@ namespace p2p::transport {
 
 namespace {
 
+/// A hold time as a header ack_delay: 100 µs units, saturating at "unknown".
+std::uint16_t encode_ack_delay(platform::Duration held) noexcept {
+    const auto units = std::chrono::duration_cast<std::chrono::microseconds>(held) /
+                       wire::kAckDelayUnit;
+    if (units < 0) {
+        return 0;
+    }
+    return units >= wire::kAckDelayUnknown ? wire::kAckDelayUnknown
+                                           : static_cast<std::uint16_t>(units);
+}
+
 bool valid_user_message(std::uint8_t type, std::span<const std::byte> payload) {
     return type >= kFirstUserType && payload.size() <= kMaxPayloadSize;
 }
@@ -31,7 +42,6 @@ Connection::Connection(platform::Address peer, ConnectionState initial,
     // more than that in flight.
     config_.max_reliable_in_flight =
         std::min<std::size_t>(config_.max_reliable_in_flight, ReliableReceiver::kWindow);
-    config_.max_resend_interval = std::max(config_.max_resend_interval, config_.min_resend_interval);
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +101,9 @@ void Connection::on_packet(const wire::PacketHeader& header, std::span<const std
     ++stats_.packets_received;
     stats_.bytes_received += wire::kHeaderSize + body.size();
     last_heard_ = now;
-    received_.record(header.seq);
+    if (received_.record(header.seq) && received_.ack() == header.seq) {
+        newest_received_at_ = now;  // a new newest packet: its ack starts fresh
+    }
 
     // Only some packets ask for a prompt ack. Unreliable data gets its
     // acks piggybacked on whatever we send next, and Ack packets are never
@@ -232,6 +244,7 @@ void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
         .ack = received_.ack(),
         .ack_bits = received_.ack_bits(),
         .salt = salt_,
+        .ack_delay = received_.any() ? encode_ack_delay(now - newest_received_at_) : std::uint16_t{0},
     };
 
     std::array<std::byte, kMaxConnectionPacketSize> buffer{};
@@ -277,9 +290,13 @@ void Connection::process_acks(const wire::PacketHeader& header, platform::TimePo
         sent.acked = true;
         // Sample RTT only from the newest acked packet. Older ones in the
         // bitfield may have waited for a later packet to carry their ack,
-        // which would inflate the estimate.
-        if (i == 0) {
-            rtt_.add_sample(now - sent.sent_at);
+        // which would inflate the estimate. Even the newest may have waited
+        // (its prompt ack was lost and a heartbeat carried it a second
+        // later), so take off the time the peer says it held the ack.
+        if (i == 0 && header.ack_delay != wire::kAckDelayUnknown) {
+            const auto held = header.ack_delay * wire::kAckDelayUnit;
+            const auto elapsed = now - sent.sent_at;
+            rtt_.add_sample(std::max(platform::Duration::zero(), elapsed - held));
         }
         if (sent.message_id) {
             mark_reliable_acked(*sent.message_id);
@@ -328,17 +345,18 @@ void Connection::send_due_reliables(platform::TimePoint now) {
 }
 
 platform::Duration Connection::resend_interval(const PendingReliable& msg) const noexcept {
-    // The RTT timeout (mean + 4 × deviation) absorbs jitter. The floor
-    // avoids hammering the peer on very fast links; the ceiling keeps the
-    // channel responsive after a long outage. Each resend doubles the
-    // wait (exponential backoff), so a congested or lossy link isn't fed a
-    // burst of copies of every message in flight.
-    auto interval =
-        std::clamp(rtt_.timeout(), config_.min_resend_interval, config_.max_resend_interval);
-    for (std::uint32_t i = 1; i < msg.send_count && interval < config_.max_resend_interval; ++i) {
+    // The RTT timeout (mean + 4 × deviation) absorbs jitter; the floor
+    // avoids hammering the peer on very fast links. Each resend doubles the
+    // wait (exponential backoff) up to the ceiling, but the ceiling never
+    // cuts below the base timeout itself: on a slow link that would resend
+    // every message before its ack had time to come back.
+    const auto base = std::max(rtt_.timeout(), config_.min_resend_interval);
+    const auto ceiling = std::max(base, config_.max_resend_interval);
+    auto interval = base;
+    for (std::uint32_t i = 1; i < msg.send_count && interval < ceiling; ++i) {
         interval *= 2;
     }
-    return std::min(interval, config_.max_resend_interval);
+    return std::min(interval, ceiling);
 }
 
 void Connection::close_with(CloseReason reason) noexcept {

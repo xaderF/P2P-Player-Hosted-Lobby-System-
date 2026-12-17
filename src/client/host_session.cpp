@@ -109,12 +109,9 @@ void HostSession::on_message(const platform::Address& from, const protocol::Mess
 
 void HostSession::on_chat(const platform::Address& from, Player& sender, const protocol::Chat& chat,
                           platform::TimePoint now) {
-    // Token bucket: refill since the last line, then spend one.
-    const double elapsed = std::chrono::duration<double>(now - sender.chat_updated).count();
-    sender.chat_tokens =
-        std::min(chat_limit_.burst, sender.chat_tokens + elapsed * chat_limit_.lines_per_second);
-    sender.chat_updated = now;
-    if (sender.chat_tokens < 1.0) {
+    // Honest clients pace themselves (kClientChatLimit); this catches
+    // modified ones.
+    if (!sender.chat.try_spend(now)) {
         ++counters_.chat_dropped;
         if (!sender.last_slow_down || now - *sender.last_slow_down >= kSlowDownInterval) {
             sender.last_slow_down = now;
@@ -128,7 +125,6 @@ void HostSession::on_chat(const platform::Address& from, Player& sender, const p
         }
         return;
     }
-    sender.chat_tokens -= 1.0;
 
     // Attribute the line ourselves: whatever sender the client claimed is
     // ignored.
@@ -168,8 +164,7 @@ void HostSession::on_connect_request(const platform::Address& from,
     auto name = lobby_.unique_name(req.name);
     lobby_.add(*id, name);
     players_.emplace(from, Player{.id = *id,
-                                  .chat_tokens = chat_limit_.burst,
-                                  .chat_updated = now,
+                                  .chat = ChatBudget{chat_limit_, now},
                                   .last_slow_down = std::nullopt});
     game::add_player(world_, *id);
 

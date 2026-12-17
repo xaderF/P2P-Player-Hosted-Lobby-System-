@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "client/lobby_model.hpp"
+#include "client/chat_budget.hpp"
 #include "client/log.hpp"
 #include "client/room_view.hpp"
 #include "game/simulation.hpp"
@@ -31,18 +32,12 @@
 
 namespace p2p::client {
 
-/// Per-player chat budget: a steady rate with a small burst.
-struct ChatLimit {
-    double lines_per_second = 5.0;
-    double burst = 10.0;
-};
-
 class HostSession {
   public:
     static constexpr std::uint8_t kHostId = 1;
 
     HostSession(transport::Endpoint& endpoint, std::string host_name, std::uint8_t max_players,
-                std::uint32_t password_hash, LogSink log, ChatLimit chat_limit = {});
+                std::uint32_t password_hash, LogSink log, ChatLimit chat_limit = kHostChatLimit);
 
     /// Handles connection events. RawPackets (matchmaker traffic) are ignored.
     void on_event(const transport::Event& event, platform::TimePoint now);
@@ -107,8 +102,7 @@ class HostSession {
   private:
     struct Player {
         std::uint8_t id = 0;
-        double chat_tokens = 0;
-        platform::TimePoint chat_updated{};
+        ChatBudget chat;
         std::optional<platform::TimePoint> last_slow_down{};
     };
 

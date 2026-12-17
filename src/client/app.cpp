@@ -371,9 +371,18 @@ void App::say(std::string_view text, platform::TimePoint now) {
     } else if (state_ == State::Punching || state_ == State::Joining) {
         error("not connected yet");
     } else if (state_ == State::InRoom) {
-        if (!client_->send_chat(text, now)) {
-            error(client_->state() == ClientSession::State::Joined ? too_long()
-                                                                   : "not connected yet");
+        switch (client_->send_chat(text, now)) {
+            case ClientSession::ChatResult::Sent:
+                break;
+            case ClientSession::ChatResult::NotJoined:
+                error("not connected yet");
+                break;
+            case ClientSession::ChatResult::Invalid:
+                error(too_long());
+                break;
+            case ClientSession::ChatResult::TooFast:
+                error("message not sent: you're chatting too fast, wait a moment");
+                break;
         }
     } else {
         error("you're not in a lobby (try /help)");

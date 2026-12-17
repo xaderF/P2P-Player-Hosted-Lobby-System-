@@ -157,13 +157,25 @@ std::string ClientSession::my_name() const {
     return me != nullptr ? me->name : name_;
 }
 
-bool ClientSession::send_chat(std::string_view text, platform::TimePoint now) {
-    if (state_ != State::Joined || !protocol::is_valid_text(text, protocol::kMaxChatText)) {
-        return false;
+ClientSession::ChatResult ClientSession::send_chat(std::string_view text,
+                                                  platform::TimePoint now) {
+    if (state_ != State::Joined) {
+        return ChatResult::NotJoined;
+    }
+    if (!protocol::is_valid_text(text, protocol::kMaxChatText)) {
+        return ChatResult::Invalid;
+    }
+    if (!chat_budget_) {
+        chat_budget_.emplace(kClientChatLimit, now);
+    }
+    if (!chat_budget_->try_spend(now)) {
+        return ChatResult::TooFast;
     }
     // Not echoed locally: the host broadcasts the attributed line back,
     // so every player sees chat in the same, host-decided order.
-    return protocol::send(endpoint_, host_, protocol::Chat{.text = std::string{text}}, now);
+    return protocol::send(endpoint_, host_, protocol::Chat{.text = std::string{text}}, now)
+               ? ChatResult::Sent
+               : ChatResult::NotJoined;
 }
 
 void ClientSession::set_buttons(std::uint8_t buttons, platform::TimePoint now) {

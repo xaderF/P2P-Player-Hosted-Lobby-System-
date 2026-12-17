@@ -287,21 +287,40 @@ TEST_F(LobbyFeaturesTest, PrivateLobbiesAreHiddenButJoinableById) {
         wait([&] { return carol.app().lobbies() && !carol.app().lobbies()->lobbies.empty(); }));
 }
 
+TEST_F(LobbyFeaturesTest, HonestClientsPaceTheirOwnChat) {
+    auto& alice = host();
+    auto& bob = player(kBob, "bob");
+    ASSERT_TRUE(join(bob));
+    for (int i = 0; i < 15; ++i) {
+        bob.app().say("line " + std::to_string(i), world.now());
+    }
+    // The client's burst goes out; the rest are refused locally, at once.
+    const auto burst = static_cast<std::size_t>(kClientChatLimit.burst);
+    EXPECT_EQ(bob.count("you're chatting too fast"), 15U - burst);
+    world.run(1s);
+    EXPECT_EQ(alice.count("<bob> line"), burst);
+    EXPECT_EQ(alice.app().host_session()->counters().chat_dropped, 0U)
+        << "nothing an honest client sends is dropped by the host";
+}
+
 TEST_F(LobbyFeaturesTest, ChatFloodsAreCutOff) {
     auto& alice = host();
     auto& bob = player(kBob, "bob");
     auto& carol = player(kCarol, "carol");
     ASSERT_TRUE(join(bob));
     ASSERT_TRUE(join(carol));
+    // A modified client: skips its own pacing and sends straight to the host.
     for (int i = 0; i < 50; ++i) {
-        bob.app().say("spam " + std::to_string(i), world.now());
+        protocol::send(bob.endpoint(), kAlice, protocol::Chat{.text = "spam " + std::to_string(i)},
+                       world.now());
     }
     world.run(1s);
-    // The burst (10) gets through, plus whatever refilled meanwhile.
-    EXPECT_LE(carol.count("<bob> spam"), 12);
-    EXPECT_GE(carol.count("<bob> spam"), 10);
-    EXPECT_GE(alice.app().host_session()->counters().chat_dropped, 38U);
-    EXPECT_EQ(bob.count("host: you're sending messages too fast"), 1) << "one notice, not 40";
+    // The host's burst (20) gets through, plus whatever refilled meanwhile.
+    const auto burst = static_cast<std::size_t>(kHostChatLimit.burst);
+    EXPECT_LE(carol.count("<bob> spam"), burst + 2);
+    EXPECT_GE(carol.count("<bob> spam"), burst);
+    EXPECT_GE(alice.app().host_session()->counters().chat_dropped, 50U - burst - 2);
+    EXPECT_EQ(bob.count("host: you're sending messages too fast"), 1) << "one notice, not 30";
 
     world.run(2s);
     bob.app().say("calm now", world.now());

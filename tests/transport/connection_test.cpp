@@ -288,12 +288,36 @@ TEST_F(ConnectionTest, ResendsBackOffExponentiallyUpToTheCeiling) {
     ASSERT_GE(gaps.size(), 4U);
     EXPECT_EQ(gaps[0], 100ms);
     EXPECT_EQ(gaps[1], 200ms);
-    EXPECT_EQ(gaps[2], 400ms);
-    for (std::size_t i = 3; i < gaps.size(); ++i) {
-        EXPECT_EQ(gaps[i], 500ms) << "capped at max_resend_interval";
+    for (std::size_t i = 2; i < gaps.size(); ++i) {
+        EXPECT_EQ(gaps[i], 300ms) << "capped at max_resend_interval";
     }
     // A fixed 100 ms would have sent ~40 copies in 4 s.
-    EXPECT_LE(a->stats().reliable_resent, 10U);
+    EXPECT_LE(a->stats().reliable_resent, 14U);
+}
+
+TEST_F(ConnectionTest, SlowLinkNeverResendsBeforeAnAckCouldArrive) {
+    connect();
+    // Teach A a 400 ms round trip, 200 ms each way on the wire: longer than
+    // the 300 ms backoff ceiling. (B answers at once, so its ack_delay is 0.)
+    for (int i = 0; i < 40; ++i) {
+        a->queue_reliable(kChat, test::bytes_of("x"));
+        a->update(now);
+        now += 200ms;
+        flush(a_out, *b);
+        b->update(now);
+        now += 200ms;
+        flush(b_out, *a);
+    }
+    ASSERT_NEAR(static_cast<double>(a->rtt().count()), 400'000.0, 20'000.0);
+    const auto resent_before = a->stats().reliable_resent;
+
+    a->queue_reliable(kChat, test::bytes_of("slow"));
+    a->update(now);
+    a_out.clear();
+    now += 390ms;
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kChat), 0U) << "the ack can't be back yet";
+    EXPECT_EQ(a->stats().reliable_resent, resent_before);
 }
 
 TEST_F(ConnectionTest, NextDeadlineFollowsTheBackoff) {
@@ -308,6 +332,42 @@ TEST_F(ConnectionTest, NextDeadlineFollowsTheBackoff) {
     ASSERT_EQ(count_type(a_out, kChat), 1U);
     a_out.clear();
     EXPECT_EQ(a->next_deadline(), now + 200ms);
+}
+
+TEST_F(ConnectionTest, AnAckHeldByThePeerDoesNotInflateTheRtt) {
+    // 40 ms each way. B's prompt ack is lost, so A's packet is acked only
+    // by B's heartbeat a second later. Without ack_delay, A would measure
+    // ~1 s; with it, A subtracts the second B says it held the ack.
+    connect();
+    for (int i = 0; i < 20; ++i) {  // settle the estimate at 80 ms
+        a->queue_reliable(kChat, test::bytes_of("x"));
+        a->update(now);
+        now += 40ms;
+        flush(a_out, *b);
+        b->update(now);
+        now += 40ms;
+        flush(b_out, *a);
+    }
+    const auto before = a->rtt();
+    ASSERT_NEAR(static_cast<double>(before.count()), 80'000.0, 10'000.0);
+
+    a->queue_reliable(kChat, test::bytes_of("ack me late"));
+    a->update(now);
+    now += 40ms;
+    flush(a_out, *b);
+    b->update(now);
+    b_out.clear();  // the prompt ack is lost
+    a_out.clear();  // and so are A's resends meanwhile
+    now += 1s;
+    b->update(now);  // heartbeat: carries the ack, held for ~1 s
+    ASSERT_FALSE(b_out.empty());
+    EXPECT_GE(b_out.back().header.ack_delay, 9'000) << "~1 s in 100 µs units";
+    now += 40ms;
+    flush(b_out, *a);
+
+    EXPECT_NEAR(static_cast<double>(a->rtt().count()), static_cast<double>(before.count()),
+                10'000.0)
+        << "the held second must not count as network time";
 }
 
 TEST_F(ConnectionTest, LostAckCausesResendButNoDuplicateDelivery) {
