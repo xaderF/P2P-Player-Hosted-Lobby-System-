@@ -16,6 +16,7 @@
 #include "client/log.hpp"
 #include "client/room_view.hpp"
 #include "game/interpolator.hpp"
+#include "game/predictor.hpp"
 #include "platform/address.hpp"
 #include "platform/clock.hpp"
 #include "protocol/messages.hpp"
@@ -64,6 +65,8 @@ class ClientSession {
     /// Interpolated positions to draw at `now`.
     [[nodiscard]] RoomView room_view(platform::TimePoint now);
     [[nodiscard]] const game::Interpolator& interpolator() const noexcept { return interp_; }
+    /// Our own square, predicted (game/predictor.hpp).
+    [[nodiscard]] const game::Predictor& predictor() const noexcept { return predictor_; }
 
     /// Says goodbye, flushes, and disconnects.
     void leave(platform::TimePoint now);
@@ -111,6 +114,11 @@ class ClientSession {
     int input_repeats_left_ = 0;  ///< Repeats of the latest change still to send.
     platform::TimePoint next_input_repeat_{};
     game::Interpolator interp_;
+
+    void on_snapshot_for_prediction(const protocol::Snapshot& snapshot, platform::TimePoint now);
+    [[nodiscard]] platform::Duration prediction_settle_time() const;
+    game::Predictor predictor_;
+    std::optional<std::uint32_t> last_snapshot_tick_;
 };
 
 }  // namespace p2p::client

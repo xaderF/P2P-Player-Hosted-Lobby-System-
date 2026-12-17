@@ -1,5 +1,7 @@
 #include "client/client_session.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <utility>
 #include <variant>
 
@@ -84,6 +86,7 @@ void ClientSession::on_message(const protocol::Message& message, platform::TimeP
                 }
             } else if constexpr (std::is_same_v<T, protocol::Snapshot>) {
                 interp_.add(m, now);
+                on_snapshot_for_prediction(m, now);
             } else if constexpr (std::is_same_v<T, protocol::Leave>) {
                 host_said_goodbye_ = true;
                 if (m.reason == protocol::LeaveReason::Kicked) {
@@ -180,6 +183,7 @@ ClientSession::ChatResult ClientSession::send_chat(std::string_view text,
 
 void ClientSession::set_buttons(std::uint8_t buttons, platform::TimePoint now) {
     buttons = static_cast<std::uint8_t>(buttons & protocol::button::kAll);
+    predictor_.advance(buttons_, lobby_.playing(), now);  // up to now with the old buttons
     const bool changed = buttons != buttons_;
     buttons_ = buttons;
     if (changed) {
@@ -189,7 +193,35 @@ void ClientSession::set_buttons(std::uint8_t buttons, platform::TimePoint now) {
     }
 }
 
+void ClientSession::on_snapshot_for_prediction(const protocol::Snapshot& snapshot,
+                                               platform::TimePoint now) {
+    if (!my_id_ || (last_snapshot_tick_ && snapshot.tick <= *last_snapshot_tick_)) {
+        return;  // late and out of order: older than what we already used
+    }
+    last_snapshot_tick_ = snapshot.tick;
+    const auto it = std::ranges::find(snapshot.players, *my_id_, &protocol::SnapshotPlayer::player_id);
+    if (it == snapshot.players.end()) {
+        return;
+    }
+    predictor_.advance(buttons_, lobby_.playing(), now);
+    predictor_.on_authoritative(game::dequantize(it->x), game::dequantize(it->y), now,
+                                prediction_settle_time());
+}
+
+platform::Duration ClientSession::prediction_settle_time() const {
+    // A key change takes a one-way trip to reach the host and at most one
+    // host tick to apply; the next snapshot can be up to one snapshot
+    // interval later, and takes another one-way trip back. Use the RTT's
+    // upper bound (as for resends) for the round trip, plus a tick margin.
+    const auto* conn = endpoint_.connection(host_);
+    const platform::Duration rtt =
+        conn != nullptr ? conn->rtt() + (4 * conn->rtt_deviation())
+                        : platform::Duration{std::chrono::milliseconds{500}};
+    return rtt + (game::kTickDuration * (game::kTicksPerSnapshot + 2));
+}
+
 void ClientSession::tick(platform::TimePoint now) {
+    predictor_.advance(buttons_, lobby_.playing(), now);
     if (input_repeats_left_ > 0 && now >= next_input_repeat_) {
         send_input(now);
         --input_repeats_left_;
@@ -221,12 +253,16 @@ void ClientSession::send_input(platform::TimePoint now) {
 
 RoomView ClientSession::room_view(platform::TimePoint now) {
     RoomView view;
+    predictor_.advance(buttons_, lobby_.playing(), now);
     for (const auto& p : interp_.sample(now)) {
         const auto* member = lobby_.find(p.id);
+        // Our own square where we predict it (now), everyone else where
+        // the host had them a moment ago (interpolated).
+        const bool predicted = my_id_ == p.id && predictor_.active();
         view.push_back({.id = p.id,
                         .name = member != nullptr ? member->name : "?",
-                        .x = p.x,
-                        .y = p.y,
+                        .x = predicted ? predictor_.x() : p.x,
+                        .y = predicted ? predictor_.y() : p.y,
                         .is_me = my_id_ == p.id,
                         .is_host = p.id == host_id_});
     }

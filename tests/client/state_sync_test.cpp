@@ -194,6 +194,51 @@ TEST_F(StateSyncTest, MovementIsSmoothOnABadNetwork) {
 
 /// The bandwidth budget in PLANNING.md (Phase 6), measured: four players,
 /// all moving, for 10 s on a clean network.
+/// Client-side prediction: on a 120 ms each-way link, our own square moves
+/// on the next frame, while others see it a round trip plus the
+/// interpolation delay later. Once we stop, everyone agrees.
+TEST_F(StateSyncTest, OwnSquareRespondsAtOnceAndAgreesWithTheHostAfterwards) {
+    start(transport::NetSimConfig{.loss = 0.10, .latency = 120ms, .jitter = 10ms, .seed = seed()});
+    world.run(500ms);
+    const auto me = [&] { return *find(bob->app().room_view(world.now()), "bob"); };
+    const float x0 = me().x;
+    const float dir = x0 > game::kRoomWidth / 2 ? -1.0F : 1.0F;
+    move(*bob, dir < 0 ? "l" : "r");
+    world.run(20ms, 4ms);
+    EXPECT_GT((me().x - x0) * dir, 1.0F) << "moved within one frame";
+    EXPECT_FLOAT_EQ(find(carol->app().room_view(world.now()), "bob")->x, x0)
+        << "carol can't know yet";
+
+    // Steady motion: drawn smoothly, never pulled back by trailing snapshots.
+    float last = me().x;
+    for (int i = 0; i < 40; ++i) {
+        world.run(16ms, 4ms);
+        const float x = me().x;
+        EXPECT_GT((x - last) * dir, 0.0F) << "frame " << i;
+        last = x;
+    }
+    move(*bob, "stop");
+    world.run(1500ms);
+
+    const auto& real = truth("bob");
+    EXPECT_NEAR(me().x, real.x, 0.1F) << "settled onto the host's position";
+    EXPECT_NEAR(me().y, real.y, 0.1F);
+    const auto& pred = bob->app().client_session()->predictor();
+    EXPECT_EQ(pred.snaps(), 0U) << "drift is corrected smoothly, never snapped";
+}
+
+TEST_F(StateSyncTest, PredictionFollowsAResetToTheSpawnPoint) {
+    start();
+    move(*bob, "d");
+    world.run(500ms);
+    move(*bob, "stop");
+    alice->app().handle_line("/reset", world.now());
+    world.run(1s);
+    const auto me = *find(bob->app().room_view(world.now()), "bob");
+    EXPECT_NEAR(me.x, truth("bob").x, 0.1F);
+    EXPECT_NEAR(me.y, truth("bob").y, 0.1F);
+}
+
 TEST_F(StateSyncTest, BandwidthStaysWithinBudget) {
     start();
     for (auto* c : players) {

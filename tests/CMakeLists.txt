@@ -35,6 +35,7 @@ add_executable(p2p_tests
     protocol/codec_test.cpp
     game/simulation_test.cpp
     game/interpolator_test.cpp
+    game/predictor_test.cpp
     matchmaker/lobby_registry_test.cpp
     matchmaker/matchmaker_server_test.cpp
     matchmaker/rate_limiter_test.cpp
