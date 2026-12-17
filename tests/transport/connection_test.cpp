@@ -331,6 +331,27 @@ TEST_F(ConnectionTest, StaleUnreliablePacketsAreDropped) {
     EXPECT_EQ(b->stats().stale_dropped, 1U);
 }
 
+TEST_F(ConnectionTest, UnreliableTypesAreSequencedIndependently) {
+    // A newer SNAPSHOT must not make an older INPUT look stale, and vice versa.
+    constexpr std::uint8_t kInput = kFirstUserType + 1;
+    constexpr std::uint8_t kSnapshot = kFirstUserType + 2;
+    connect();
+    a->send_unreliable(kInput, test::bytes({1}), now);
+    a->send_unreliable(kSnapshot, test::bytes({2}), now);
+    std::ranges::reverse(a_out);  // the snapshot overtakes the input
+
+    const auto got = flush(a_out, *b);
+    ASSERT_EQ(got.size(), 2U);
+    EXPECT_EQ(b->stats().stale_dropped, 0U);
+
+    // Within one type, older still loses to newer.
+    a->send_unreliable(kInput, test::bytes({3}), now);
+    a->send_unreliable(kInput, test::bytes({4}), now);
+    std::ranges::reverse(a_out);
+    EXPECT_EQ(flush(a_out, *b).size(), 1U);
+    EXPECT_EQ(b->stats().stale_dropped, 1U);
+}
+
 TEST_F(ConnectionTest, DuplicatedUnreliablePacketIsDeliveredOnce) {
     connect();
     a->send_unreliable(kChat, test::bytes({7}), now);

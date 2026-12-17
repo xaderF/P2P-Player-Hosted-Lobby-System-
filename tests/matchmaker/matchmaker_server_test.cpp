@@ -291,16 +291,16 @@ TEST_F(RelayTest, MalformedEnvelopesAreDropped) {
 
 TEST(MatchmakerRelayCapacity, FullPairTableEvictsTheStalest) {
     std::vector<std::pair<Address, pr::Message>> sent;
-    MatchmakerServer server{MatchmakerConfig{.max_relay_pairs = 2},
-                            [&](const Address& to, const pr::Message& m) { sent.emplace_back(to, m); },
-                            nullptr, 1};
+    MatchmakerServer server{
+        MatchmakerConfig{.max_relay_pairs = 2},
+        [&](const Address& to, const pr::Message& m) { sent.emplace_back(to, m); }, nullptr, 1};
     TimePoint now{};
     auto join = [&](std::uint8_t n) {
         const Address host = Address::from_octets(203, 0, 113, n, 7777);
         const Address joiner = Address::from_octets(198, 51, 100, n, 5000);
         server.handle(host, std::to_underlying(pr::MessageType::CreateLobby),
-                      *pr::encode(pr::CreateLobby{.request_id = 1, .name = "l" + std::to_string(n),
-                                                  .max_players = 4}),
+                      *pr::encode(pr::CreateLobby{
+                          .request_id = 1, .name = "l" + std::to_string(n), .max_players = 4}),
                       now);
         const auto id = std::get<pr::LobbyCreated>(sent.back().second).lobby_id;
         server.handle(joiner, std::to_underlying(pr::MessageType::JoinLobby),

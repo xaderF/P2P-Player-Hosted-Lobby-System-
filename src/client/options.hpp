@@ -27,6 +27,7 @@ struct Options {
     std::optional<platform::Address> matchmaker;  ///< --matchmaker: lobby browser.
     std::string password;
     std::uint8_t max_players = 4;
+    bool no_punch = false;  ///< --no-punch: always use the matchmaker relay.
 
     /// Set when any --simulate-* flag is given.
     std::optional<transport::NetSimConfig> simulate;

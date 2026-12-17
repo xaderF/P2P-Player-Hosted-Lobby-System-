@@ -33,6 +33,7 @@ add_subdirectory(src/platform)
 add_subdirectory(src/wire)
 add_subdirectory(src/transport)
 add_subdirectory(src/protocol)
+add_subdirectory(src/game)
 
 add_subdirectory(src/matchmaker)
 add_subdirectory(src/client)

@@ -5,6 +5,7 @@
 // and broadcasts it to everyone, so all players see the same order).
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -13,6 +14,8 @@
 #include <vector>
 
 #include "client/log.hpp"
+#include "client/room_view.hpp"
+#include "game/simulation.hpp"
 #include "platform/address.hpp"
 #include "platform/clock.hpp"
 #include "protocol/messages.hpp"
@@ -34,9 +37,20 @@ class HostSession {
     /// it is dropped, so a silent peer can't hold a connection slot.
     static constexpr auto kJoinDeadline = std::chrono::seconds{5};
 
-    /// Closes connections that were rejected but never hung up, and ones
-    /// that never asked to join.
+    /// Runs the 60 Hz simulation (catching up on missed ticks, within
+    /// reason), broadcasts a snapshot every kTicksPerSnapshot ticks, and
+    /// closes connections that were rejected or never asked to join.
     void tick(platform::TimePoint now);
+
+    /// The host's own held buttons (it plays too).
+    void set_local_buttons(std::uint8_t buttons) noexcept;
+
+    [[nodiscard]] const game::WorldState& world() const noexcept { return world_; }
+    /// Authoritative positions: the host draws the true state, no delay.
+    [[nodiscard]] RoomView room_view() const;
+    [[nodiscard]] std::uint64_t invalid_inputs() const noexcept { return invalid_inputs_; }
+    /// Addresses of admitted players (for /stats).
+    [[nodiscard]] std::vector<std::pair<std::string, platform::Address>> player_addresses() const;
 
     /// The host's own chat line.
     bool send_chat(std::string_view text, platform::TimePoint now);
@@ -49,7 +63,10 @@ class HostSession {
 
     /// Players in the lobby, host included.
     [[nodiscard]] std::uint8_t player_count() const noexcept;
-    [[nodiscard]] std::vector<std::string> player_names() const;
+    /// Names sorted by player id, host first. `annotate`, if given, adds a
+    /// suffix per remote player from its address (e.g. " [relayed]").
+    [[nodiscard]] std::vector<std::string> player_names(
+        const std::function<std::string(const platform::Address&)>& annotate = {}) const;
 
   private:
     struct Player {
@@ -84,6 +101,10 @@ class HostSession {
     std::map<platform::Address, platform::TimePoint> rejected_;
     /// Connected but not yet asked to join, and when to give up on them.
     std::map<platform::Address, platform::TimePoint> unadmitted_;
+
+    game::WorldState world_;
+    std::optional<platform::TimePoint> next_tick_;
+    std::uint64_t invalid_inputs_ = 0;
 };
 
 }  // namespace p2p::client

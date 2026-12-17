@@ -31,13 +31,13 @@ std::vector<std::byte> packet(std::uint8_t body) {
 
 /// What the matchmaker would send us: a RELAY envelope from `from`.
 std::vector<std::byte> envelope_from(const Address& from, std::span<const std::byte> inner) {
-    const auto payload =
-        protocol::encode(protocol::RelayPacket{.peer = from, .packet = {inner.begin(), inner.end()}});
+    const auto payload = protocol::encode(
+        protocol::RelayPacket{.peer = from, .packet = {inner.begin(), inner.end()}});
     EXPECT_TRUE(payload.has_value());
     std::vector<std::byte> out(wire::kHeaderSize + payload->size());
     wire::BufferWriter w{out};
-    wire::write_header(w, wire::PacketHeader{
-                              .type = std::to_underlying(protocol::MessageType::Relay),
+    wire::write_header(
+        w, wire::PacketHeader{.type = std::to_underlying(protocol::MessageType::Relay),
                               .flags = wire::flag::kConnectionless | wire::flag::kRelayed});
     w.write_bytes(*payload);
     return out;
@@ -94,8 +94,8 @@ TEST_F(RelayIoTest, OrdinaryMatchmakerTrafficPassesThrough) {
     const auto reply = protocol::encode(protocol::LobbyCreated{.request_id = 1, .lobby_id = 5});
     std::vector<std::byte> raw(wire::kHeaderSize + reply->size());
     wire::BufferWriter w{raw};
-    wire::write_header(w, wire::PacketHeader{
-                              .type = std::to_underlying(protocol::MessageType::LobbyCreated),
+    wire::write_header(
+        w, wire::PacketHeader{.type = std::to_underlying(protocol::MessageType::LobbyCreated),
                               .flags = wire::flag::kConnectionless});
     w.write_bytes(*reply);
     net.deliver(kMatchmaker, kSelf, raw);

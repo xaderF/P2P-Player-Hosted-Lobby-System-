@@ -93,9 +93,9 @@ TEST(Options, Errors) {
 
 TEST(Options, UsageMentionsEveryFlag) {
     const auto text = usage();
-    for (const auto* flag :
-         {"--headless", "--host", "--connect", "--matchmaker", "--name", "--port", "--password",
-          "--max-players", "--simulate-loss", "--simulate-lag", "--simulate-jitter"}) {
+    for (const auto* flag : {"--headless", "--host", "--connect", "--matchmaker", "--name",
+                             "--port", "--password", "--max-players", "--no-punch",
+                             "--simulate-loss", "--simulate-lag", "--simulate-jitter"}) {
         EXPECT_NE(text.find(flag), std::string::npos) << flag;
     }
 }

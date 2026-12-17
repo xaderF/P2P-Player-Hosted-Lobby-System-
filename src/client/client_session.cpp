@@ -4,6 +4,7 @@
 #include <variant>
 
 #include "client/text.hpp"
+#include "game/world.hpp"
 #include "protocol/codec.hpp"
 #include "protocol/send.hpp"
 
@@ -78,6 +79,8 @@ void ClientSession::on_message(const protocol::Message& message, platform::TimeP
                     log(LogLine::Kind::Info, it->second + " left (" + describe(m.reason) + ")");
                     roster_.erase(it);
                 }
+            } else if constexpr (std::is_same_v<T, protocol::Snapshot>) {
+                interp_.add(m, now);
             } else if constexpr (std::is_same_v<T, protocol::Leave>) {
                 host_said_goodbye_ = true;
                 end("host left: " + describe(m.reason), LogLine::Kind::Info, now);
@@ -93,6 +96,43 @@ bool ClientSession::send_chat(std::string_view text, platform::TimePoint now) {
     // Not echoed locally: the host broadcasts the attributed line back,
     // so every player sees chat in the same, host-decided order.
     return protocol::send(endpoint_, host_, protocol::Chat{.text = std::string{text}}, now);
+}
+
+void ClientSession::set_buttons(std::uint8_t buttons, platform::TimePoint now) {
+    buttons = static_cast<std::uint8_t>(buttons & protocol::button::kAll);
+    const bool changed = buttons != buttons_;
+    buttons_ = buttons;
+    if (changed) {
+        send_input(now);
+    }
+}
+
+void ClientSession::tick(platform::TimePoint now) {
+    if (!last_input_ || now - *last_input_ >= game::kInputInterval) {
+        send_input(now);
+    }
+}
+
+void ClientSession::send_input(platform::TimePoint now) {
+    if (state_ != State::Joined) {
+        return;
+    }
+    protocol::send(endpoint_, host_, protocol::PlayerInput{.buttons = buttons_}, now);
+    last_input_ = now;
+}
+
+RoomView ClientSession::room_view(platform::TimePoint now) {
+    RoomView view;
+    for (const auto& p : interp_.sample(now)) {
+        const auto it = roster_.find(p.id);
+        view.push_back({.id = p.id,
+                        .name = it != roster_.end() ? it->second : "?",
+                        .x = p.x,
+                        .y = p.y,
+                        .is_me = my_id_ == p.id,
+                        .is_host = p.id == host_id_});
+    }
+    return view;
 }
 
 void ClientSession::leave(platform::TimePoint now) {

@@ -17,6 +17,7 @@
 
 #include "client/app.hpp"
 #include "client/options.hpp"
+#include "client/relay_io.hpp"
 #include "p2p/version.hpp"
 #include "platform/clock.hpp"
 #include "platform/line_reader.hpp"
@@ -63,7 +64,11 @@ int run(const client::Options& options) {
     if (options.simulate) {
         netsim = std::make_unique<transport::NetSim>(socket_io, *options.simulate);
     }
-    transport::Endpoint endpoint{netsim ? static_cast<transport::PacketIo&>(*netsim) : socket_io};
+    // Stack: socket → (NetSim) → RelayIo → Endpoint. RelayIo sits above the
+    // simulator so relayed traffic is simulated too.
+    client::RelayIo relay_io{netsim ? static_cast<transport::PacketIo&>(*netsim) : socket_io,
+                             options.matchmaker};
+    transport::Endpoint endpoint{relay_io};
 
     auto signals = platform::SignalPipe::create({SIGINT, SIGTERM});
     if (!signals) {
@@ -95,7 +100,9 @@ int run(const client::Options& options) {
                     client::AppConfig{.name = options.name,
                                       .matchmaker = options.matchmaker,
                                       .max_players = options.max_players,
-                                      .private_address = private_address},
+                                      .private_address = private_address,
+                                      .relay = &relay_io,
+                                      .no_punch = options.no_punch},
                     print};
 
     const auto password = protocol::password_hash(options.password);

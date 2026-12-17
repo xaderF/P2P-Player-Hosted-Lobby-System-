@@ -130,12 +130,14 @@ void Connection::on_packet(const wire::PacketHeader& header, std::span<const std
         return;
     }
 
-    // Unreliable, sequenced: drop anything not newer than the newest seen.
-    if (last_unreliable_seq_ && !wire::seq_greater_than(header.seq, *last_unreliable_seq_)) {
+    // Unreliable, sequenced per type: drop anything not newer than the
+    // newest of the same type.
+    auto& last = last_unreliable_seq_.at(header.type);
+    if (last && !wire::seq_greater_than(header.seq, *last)) {
         ++stats_.stale_dropped;
         return;
     }
-    last_unreliable_seq_ = header.seq;
+    last = header.seq;
     out.push_back(Delivery{Channel::Unreliable, header.type, {body.begin(), body.end()}});
 }
 

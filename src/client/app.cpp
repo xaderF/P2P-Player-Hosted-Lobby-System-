@@ -96,6 +96,8 @@ void App::handle_line(std::string_view line, platform::TimePoint now) {
                 error("message not sent (1-" + std::to_string(protocol::kMaxChatText) +
                       " printable characters)");
             }
+        } else if (state_ == State::Punching) {
+            error("not connected yet");
         } else if (state_ == State::InRoom) {
             if (!client_->send_chat(line, now)) {
                 error(client_->state() == ClientSession::State::Joined
@@ -122,6 +124,12 @@ void App::handle_line(std::string_view line, platform::TimePoint now) {
         cmd_who();
     } else if (command == "/leave") {
         cmd_leave(now);
+    } else if (command == "/move") {
+        cmd_move(args, now);
+    } else if (command == "/where") {
+        cmd_where(now);
+    } else if (command == "/stats") {
+        cmd_stats();
     } else if (command == "/quit") {
         shutdown(now);
     } else {
@@ -131,12 +139,20 @@ void App::handle_line(std::string_view line, platform::TimePoint now) {
 
 void App::on_event(const transport::Event& event, platform::TimePoint now) {
     if (const auto* raw = std::get_if<transport::event::RawPacket>(&event)) {
-        if (mm_) {
+        if (raw->type == std::to_underlying(protocol::MessageType::Punch)) {
+            on_punch(*raw);
+        } else if (mm_) {
             mm_->on_raw(*raw);
         }
         return;
     }
     if (host_) {
+        if (const auto* dc = std::get_if<transport::event::Disconnected>(&event);
+            dc && config_.relay != nullptr) {
+            // Gone: if the same address comes back, it starts direct again
+            // (RelayIo re-marks it if it relays).
+            config_.relay->set_relayed(dc->peer, false);
+        }
         host_->on_event(event, now);
         return;
     }
@@ -163,8 +179,13 @@ void App::tick(platform::TimePoint now) {
     if (host_) {
         host_->tick(now);
     }
+    tick_punchers(now);
+    if (client_) {
+        client_->tick(now);
+    }
     if (client_ && client_->ended()) {
         client_.reset();
+        forget_join();
         if (mm_) {
             back_to_idle("back in the lobby browser (/list to see lobbies)");
         } else {
@@ -183,6 +204,7 @@ void App::shutdown(platform::TimePoint now) {
         client_->leave(now);
         client_.reset();
     }
+    forget_join();
     finished_ = true;
 }
 
@@ -197,6 +219,9 @@ void App::cmd_help() {
     info("  /join <id|name> [password]   join a lobby");
     info("  /who                         players in your lobby");
     info("  /leave                       leave (or close) your lobby");
+    info("  /move <u|d|l|r...|stop>      hold directions, e.g. /move ur (arrow keys in the UI)");
+    info("  /where                       where every square is");
+    info("  /stats                       RTT, resends and drops for each connection");
     info("  /quit                        exit");
     info("  anything else                chat");
 }
@@ -272,7 +297,8 @@ void App::cmd_who() {
     if (host_) {
         info("players: " + [&] {
             std::string out;
-            for (const auto& n : host_->player_names()) {
+            for (const auto& n : host_->player_names(
+                     [this](const platform::Address& a) { return " [" + path_to(a) + "]"; })) {
                 out += (out.empty() ? "" : ", ") + n;
             }
             return out;
@@ -283,6 +309,7 @@ void App::cmd_who() {
             out += (out.empty() ? "" : ", ") + n;
         }
         info("players: " + out);
+        info("connection to host: " + path_to(client_->host()));
     } else {
         error("you're not in a lobby");
     }
@@ -297,6 +324,10 @@ void App::cmd_leave(platform::TimePoint now) {
             stop_hosting(now);
             back_to_idle("lobby closed");
             return;
+        case State::Punching:
+            forget_join();
+            back_to_idle("join cancelled");
+            return;
         case State::Joining:
             // Stop the request too, or its retries and late reply would
             // land after we've moved on (maybe to hosting).
@@ -310,6 +341,7 @@ void App::cmd_leave(platform::TimePoint now) {
         case State::InRoom:
             client_->leave(now);
             client_.reset();
+            forget_join();
             if (mm_) {
                 back_to_idle("left the lobby");
             } else {
@@ -317,6 +349,98 @@ void App::cmd_leave(platform::TimePoint now) {
             }
             return;
     }
+}
+
+void App::cmd_move(std::string_view args, platform::TimePoint now) {
+    if (!in_room()) {
+        error("you're not in a room");
+        return;
+    }
+    std::uint8_t buttons = 0;
+    if (args != "stop") {
+        for (const char c : args) {
+            switch (c) {
+                case 'u':
+                    buttons |= protocol::button::kUp;
+                    break;
+                case 'd':
+                    buttons |= protocol::button::kDown;
+                    break;
+                case 'l':
+                    buttons |= protocol::button::kLeft;
+                    break;
+                case 'r':
+                    buttons |= protocol::button::kRight;
+                    break;
+                default:
+                    error("usage: /move <u|d|l|r...> or /move stop");
+                    return;
+            }
+        }
+    }
+    set_buttons(buttons, now);
+}
+
+void App::cmd_where(platform::TimePoint now) {
+    const auto view = room_view(now);
+    if (view.empty()) {
+        error(in_room() ? "no positions yet" : "you're not in a room");
+        return;
+    }
+    for (const auto& p : view) {
+        info("  " + p.name + (p.is_me ? " (you)" : "") + " at " +
+             std::to_string(static_cast<int>(p.x)) + "," + std::to_string(static_cast<int>(p.y)));
+    }
+}
+
+void App::cmd_stats() {
+    std::vector<std::pair<std::string, platform::Address>> peers;
+    if (host_) {
+        peers = host_->player_addresses();
+    } else if (client_) {
+        peers.emplace_back("host", client_->host());
+    }
+    if (peers.empty()) {
+        error("no connections");
+        return;
+    }
+    for (const auto& [name, addr] : peers) {
+        const auto* conn = endpoint_.connection(addr);
+        if (conn == nullptr) {
+            continue;
+        }
+        const auto& s = conn->stats();
+        const auto rtt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(conn->rtt());
+        info("  " + name + " (" + path_to(addr) + "): rtt " + std::to_string(rtt_ms.count()) +
+             " ms, packets " + std::to_string(s.packets_sent) + " out / " +
+             std::to_string(s.packets_received) + " in, resent " +
+             std::to_string(s.reliable_resent) + ", duplicates " +
+             std::to_string(s.duplicates_dropped) + ", stale " + std::to_string(s.stale_dropped) +
+             ", wrong salt " + std::to_string(s.wrong_salt));
+    }
+}
+
+void App::set_buttons(std::uint8_t buttons, platform::TimePoint now) {
+    if (host_) {
+        host_->set_local_buttons(buttons);
+    } else if (client_) {
+        client_->set_buttons(buttons, now);
+    }
+}
+
+RoomView App::room_view(platform::TimePoint now) {
+    if (host_) {
+        return host_->room_view();
+    }
+    if (client_ && client_->state() == ClientSession::State::Joined) {
+        return client_->room_view(now);
+    }
+    return {};
+}
+
+bool App::in_room() const noexcept {
+    return host_.has_value() ||
+           (client_.has_value() && client_->state() == ClientSession::State::Joined);
 }
 
 // ---------------------------------------------------------------------------
@@ -421,16 +545,103 @@ void App::on_listed(const protocol::LobbyList& list, platform::TimePoint now) {
 
 void App::on_introduced(const protocol::Introduce& intro, platform::TimePoint now) {
     if (!intro.peer_is_host) {
-        // We're the host; the joiner will connect to us. (Phase 5: start
-        // punching towards intro.peer_public here.)
+        // We're the host; the joiner will connect to us. Probe it too: our
+        // outgoing probes are what open our NAT to its packets.
         info(intro.peer_public.to_string() + " is joining via the matchmaker");
+        if (!config_.no_punch) {
+            host_punchers_.erase(intro.peer_public);  // a retried join restarts it
+            host_punchers_.emplace(
+                intro.peer_public,
+                HostPunch{.puncher = Puncher{endpoint_,
+                                             intro.lobby_id,
+                                             {intro.peer_public, intro.peer_private},
+                                             now,
+                                             config_.punch},
+                          .expires = now + config_.punch.timeout + std::chrono::seconds{2}});
+        }
         return;
     }
     if (state_ != State::Joining) {
         return;  // e.g. the join was cancelled meanwhile
     }
     info("matchmaker introduced us to the host at " + intro.peer_public.to_string());
-    connect(intro.peer_public, join_password_hash_, now);
+    join_host_ = intro.peer_public;
+    if (config_.no_punch) {
+        connect_relayed(now);
+        return;
+    }
+    join_puncher_.emplace(endpoint_, intro.lobby_id,
+                          std::vector{intro.peer_public, intro.peer_private}, now, config_.punch);
+    state_ = State::Punching;
+    info("punching through to the host...");
+}
+
+void App::on_punch(const transport::event::RawPacket& raw) {
+    const auto decoded = protocol::decode(raw.type, raw.payload);
+    if (!decoded) {
+        return;
+    }
+    const auto& punch = std::get<protocol::Punch>(*decoded);
+    if (join_puncher_ && join_puncher_->on_punch(raw.from, punch)) {
+        return;
+    }
+    for (auto& [joiner, hp] : host_punchers_) {
+        if (hp.puncher.on_punch(raw.from, punch)) {
+            return;
+        }
+    }
+    // Not from anyone we were introduced to: ignore (never reflect).
+}
+
+void App::tick_punchers(platform::TimePoint now) {
+    std::erase_if(host_punchers_, [now](auto& entry) {
+        entry.second.puncher.tick(now);
+        return now >= entry.second.expires;
+    });
+
+    if (!join_puncher_) {
+        return;
+    }
+    join_puncher_->tick(now);
+    if (state_ != State::Punching) {
+        return;
+    }
+    switch (join_puncher_->status()) {
+        case Puncher::Status::Punching:
+            return;
+        case Puncher::Status::Direct:
+            info("hole punched: connecting directly to " + join_puncher_->direct()->to_string());
+            connect(*join_puncher_->direct(), join_password_hash_, now);
+            return;
+        case Puncher::Status::TimedOut:
+            connect_relayed(now);
+            return;
+    }
+}
+
+void App::connect_relayed(platform::TimePoint now) {
+    if (config_.relay == nullptr || !config_.relay->can_relay() || !join_host_) {
+        error("could not reach the host directly, and no relay is available");
+        forget_join();
+        back_to_idle("join cancelled");
+        return;
+    }
+    info(config_.no_punch ? "relaying through the matchmaker (--no-punch)"
+                          : "hole punching failed; relaying through the matchmaker");
+    config_.relay->set_relayed(*join_host_, true);
+    connect(*join_host_, join_password_hash_, now);
+}
+
+std::string App::path_to(const platform::Address& peer) const {
+    return config_.relay != nullptr && config_.relay->is_relayed(peer) ? "relayed" : "direct";
+}
+
+void App::forget_join() {
+    if (join_host_ && config_.relay != nullptr) {
+        config_.relay->set_relayed(*join_host_, false);
+    }
+    join_host_.reset();
+    join_puncher_.reset();
 }
 
 // ---------------------------------------------------------------------------
@@ -454,6 +665,9 @@ void App::stop_hosting(platform::TimePoint now) {
 }
 
 void App::back_to_idle(std::string_view why) {
+    if (state_ == State::Punching) {
+        forget_join();
+    }
     state_ = State::Idle;
     info(std::string{why});
 }

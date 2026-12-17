@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "client/log.hpp"
+#include "client/room_view.hpp"
+#include "game/interpolator.hpp"
 #include "platform/address.hpp"
 #include "platform/clock.hpp"
 #include "protocol/messages.hpp"
@@ -37,6 +39,19 @@ class ClientSession {
 
     bool send_chat(std::string_view text, platform::TimePoint now);
 
+    /// Buttons held now. Sent at once when they change, then every
+    /// kInputInterval while joined (inputs are unreliable: the state is
+    /// resent, so a lost packet only delays it).
+    void set_buttons(std::uint8_t buttons, platform::TimePoint now);
+    [[nodiscard]] std::uint8_t buttons() const noexcept { return buttons_; }
+
+    /// Input resends.
+    void tick(platform::TimePoint now);
+
+    /// Interpolated positions to draw at `now`.
+    [[nodiscard]] RoomView room_view(platform::TimePoint now);
+    [[nodiscard]] const game::Interpolator& interpolator() const noexcept { return interp_; }
+
     /// Says goodbye, flushes, and disconnects.
     void leave(platform::TimePoint now);
 
@@ -62,6 +77,11 @@ class ClientSession {
     std::uint8_t host_id_ = 0;
     std::map<std::uint8_t, std::string> roster_;  ///< id → name
     bool host_said_goodbye_ = false;
+
+    void send_input(platform::TimePoint now);
+    std::uint8_t buttons_ = 0;
+    std::optional<platform::TimePoint> last_input_;
+    game::Interpolator interp_;
 };
 
 }  // namespace p2p::client

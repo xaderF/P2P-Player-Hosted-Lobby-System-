@@ -176,7 +176,10 @@ class Connection {
     // Incoming packets.
     AckTracker received_;
     bool ack_pending_ = false;  ///< Received something that wants an ack, not yet sent.
-    std::optional<std::uint16_t> last_unreliable_seq_;
+    /// Newest packet seq seen per unreliable message type: each type is
+    /// sequenced on its own, so a newer SNAPSHOT never makes an older INPUT
+    /// stale (PLANNING.md §3, Reliability).
+    std::array<std::optional<std::uint16_t>, 256> last_unreliable_seq_{};
 
     // Reliable channel.
     std::uint16_t next_message_id_ = 0;

@@ -33,14 +33,18 @@ add_executable(p2p_tests
     transport/rtt_test.cpp
     transport/socket_endpoint_test.cpp
     protocol/codec_test.cpp
+    game/simulation_test.cpp
+    game/interpolator_test.cpp
     matchmaker/lobby_registry_test.cpp
     matchmaker/matchmaker_server_test.cpp
     matchmaker/rate_limiter_test.cpp
     client/direct_chat_test.cpp
     client/lobby_flow_test.cpp
+    client/nat_traversal_test.cpp
     client/options_test.cpp
     client/puncher_test.cpp
-    client/relay_io_test.cpp)
+    client/relay_io_test.cpp
+    client/state_sync_test.cpp)
 
 target_include_directories(p2p_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(p2p_tests PRIVATE

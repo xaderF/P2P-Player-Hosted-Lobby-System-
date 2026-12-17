@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "client/text.hpp"
+#include "game/world.hpp"
 #include "protocol/codec.hpp"
 #include "protocol/send.hpp"
 
@@ -23,7 +24,9 @@ HostSession::HostSession(transport::Endpoint& endpoint, std::string host_name,
       host_name_{std::move(host_name)},
       max_players_{max_players},
       password_hash_{password_hash},
-      log_{std::move(log)} {}
+      log_{std::move(log)} {
+    game::add_player(world_, kHostId);
+}
 
 void HostSession::on_event(const transport::Event& event, platform::TimePoint now) {
     if (const auto* msg = std::get_if<transport::event::Message>(&event)) {
@@ -72,6 +75,16 @@ void HostSession::on_message(const platform::Address& from, const protocol::Mess
             .sender_id = sender.id, .sender_name = sender.name, .text = chat->text};
         broadcast(line, now);
         log(LogLine::Kind::Chat, format_chat(sender.name, chat->text));
+    } else if (const auto* input = std::get_if<protocol::PlayerInput>(&message)) {
+        // Validate: only real buttons. (Only admitted players get here, and
+        // only for their own square: the sender is who the transport says.)
+        if ((input->buttons & ~protocol::button::kAll) != 0) {
+            ++invalid_inputs_;
+            return;
+        }
+        if (auto* p = world_.find(sender.id)) {
+            p->buttons = input->buttons;
+        }
     } else if (const auto* leave = std::get_if<protocol::Leave>(&message)) {
         remove_player(from, leave->reason, now);
         endpoint_.disconnect(from, now);
@@ -112,6 +125,7 @@ void HostSession::on_connect_request(const platform::Address& from,
     broadcast(joined, now);
 
     players_.emplace(from, Player{.id = *id, .name = req.name});
+    game::add_player(world_, *id);
     protocol::send(endpoint_, from, joined, now);  // they see their own join too
     log(LogLine::Kind::Info, req.name + " joined (" + from.to_string() + ")");
 }
@@ -124,6 +138,7 @@ void HostSession::remove_player(const platform::Address& addr, protocol::LeaveRe
     }
     const Player player = it->second;
     players_.erase(it);
+    game::remove_player(world_, player.id);
     broadcast(protocol::PlayerLeft{.player_id = player.id, .reason = reason}, now);
     log(LogLine::Kind::Info, player.name + " left (" + describe(reason) + ")");
 }
@@ -135,7 +150,60 @@ void HostSession::reject(const platform::Address& to, protocol::RejectReason rea
     log(LogLine::Kind::Info, "rejected " + to.to_string() + " (" + describe(reason) + ")");
 }
 
+void HostSession::set_local_buttons(std::uint8_t buttons) noexcept {
+    if (auto* p = world_.find(kHostId)) {
+        p->buttons = static_cast<std::uint8_t>(buttons & protocol::button::kAll);
+    }
+}
+
+RoomView HostSession::room_view() const {
+    RoomView view;
+    for (const auto& p : world_.players) {
+        std::string name = p.id == kHostId ? host_name_ : "?";
+        for (const auto& [addr, player] : players_) {
+            if (player.id == p.id) {
+                name = player.name;
+            }
+        }
+        view.push_back({.id = p.id,
+                        .name = std::move(name),
+                        .x = p.x,
+                        .y = p.y,
+                        .is_me = p.id == kHostId,
+                        .is_host = p.id == kHostId});
+    }
+    return view;
+}
+
+std::vector<std::pair<std::string, platform::Address>> HostSession::player_addresses() const {
+    std::vector<std::pair<std::string, platform::Address>> out;
+    for (const auto& [addr, player] : players_) {
+        out.emplace_back(player.name, addr);
+    }
+    return out;
+}
+
 void HostSession::tick(platform::TimePoint now) {
+    // Fixed-step simulation. If we fell far behind (the process was
+    // stopped, or the machine stalled), skip ahead instead of fast-
+    // forwarding: a burst of catch-up ticks would teleport everyone.
+    constexpr int kMaxCatchUp = 5;
+    if (!next_tick_) {
+        next_tick_ = now;
+    }
+    int steps = 0;
+    while (now >= *next_tick_ && steps < kMaxCatchUp) {
+        world_ = game::step(world_, game::kTickSeconds);
+        *next_tick_ += game::kTickDuration;
+        ++steps;
+        if (world_.tick % game::kTicksPerSnapshot == 0) {
+            broadcast(game::to_snapshot(world_), now);
+        }
+    }
+    if (now >= *next_tick_) {
+        next_tick_ = now + game::kTickDuration;
+    }
+
     for (auto it = rejected_.begin(); it != rejected_.end();) {
         if (now >= it->second) {
             endpoint_.disconnect(it->first, now);
@@ -188,10 +256,11 @@ std::uint8_t HostSession::player_count() const noexcept {
     return static_cast<std::uint8_t>(players_.size() + 1);
 }
 
-std::vector<std::string> HostSession::player_names() const {
+std::vector<std::string> HostSession::player_names(
+    const std::function<std::string(const platform::Address&)>& annotate) const {
     std::vector<std::pair<std::uint8_t, std::string>> sorted{{kHostId, host_name_ + " (host)"}};
     for (const auto& [addr, player] : players_) {
-        sorted.emplace_back(player.id, player.name);
+        sorted.emplace_back(player.id, player.name + (annotate ? annotate(addr) : ""));
     }
     std::ranges::sort(sorted);
     std::vector<std::string> names;

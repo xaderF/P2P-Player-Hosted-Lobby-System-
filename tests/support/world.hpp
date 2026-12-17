@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "client/app.hpp"
+#include "client/relay_io.hpp"
 #include "matchmaker/matchmaker_server.hpp"
 #include "platform/clock.hpp"
 #include "protocol/send.hpp"
@@ -20,23 +21,28 @@
 
 namespace p2p::test {
 
-/// Address + network stack (MemoryIo → optional NetSim → Endpoint).
+/// Address + network stack (MemoryIo → optional NetSim → RelayIo → Endpoint),
+/// the same layering as peer_client's main().
 class NetNode {
   public:
     NetNode(MemoryNetwork& net, platform::Address address,
-            std::optional<transport::NetSimConfig> sim = std::nullopt)
+            std::optional<transport::NetSimConfig> sim = std::nullopt,
+            std::optional<platform::Address> matchmaker = std::nullopt)
         : address_{address},
           io_{net, address},
           netsim_{sim ? std::make_unique<transport::NetSim>(io_, *sim) : nullptr},
-          endpoint_{netsim_ ? static_cast<transport::PacketIo&>(*netsim_) : io_} {}
+          relay_{netsim_ ? static_cast<transport::PacketIo&>(*netsim_) : io_, matchmaker},
+          endpoint_{relay_} {}
 
     [[nodiscard]] const platform::Address& address() const noexcept { return address_; }
     transport::Endpoint& endpoint() noexcept { return endpoint_; }
+    client::RelayIo& relay() noexcept { return relay_; }
 
   private:
     platform::Address address_;
     MemoryIo io_;
     std::unique_ptr<transport::NetSim> netsim_;
+    client::RelayIo relay_;
     transport::Endpoint endpoint_;
 };
 
@@ -76,11 +82,14 @@ class ClientNode {
   public:
     ClientNode(MemoryNetwork& net, platform::Address address, std::string name,
                std::optional<platform::Address> matchmaker,
-               std::optional<transport::NetSimConfig> sim = std::nullopt)
-        : node_{net, address, sim},
+               std::optional<transport::NetSimConfig> sim = std::nullopt, bool no_punch = false)
+        : node_{net, address, sim, matchmaker},
           app_{node_.endpoint(),
-               client::AppConfig{
-                   .name = std::move(name), .matchmaker = matchmaker, .private_address = address},
+               client::AppConfig{.name = std::move(name),
+                                 .matchmaker = matchmaker,
+                                 .private_address = address,
+                                 .relay = &node_.relay(),
+                                 .no_punch = no_punch},
                [this](client::LogLine line) { log_.push_back(std::move(line)); }} {}
 
     void step(platform::TimePoint now) {
@@ -103,6 +112,7 @@ class ClientNode {
 
     client::App& app() noexcept { return app_; }
     transport::Endpoint& endpoint() noexcept { return node_.endpoint(); }
+    client::RelayIo& relay() noexcept { return node_.relay(); }
     [[nodiscard]] const platform::Address& address() const noexcept { return node_.address(); }
     [[nodiscard]] const std::vector<client::LogLine>& log() const noexcept { return log_; }
 
@@ -182,9 +192,10 @@ class World {
 
     ClientNode& add_client(platform::Address address, std::string name,
                            std::optional<platform::Address> matchmaker,
-                           std::optional<transport::NetSimConfig> sim = std::nullopt) {
+                           std::optional<transport::NetSimConfig> sim = std::nullopt,
+                           bool no_punch = false) {
         clients_.push_back(
-            std::make_unique<ClientNode>(net, address, std::move(name), matchmaker, sim));
+            std::make_unique<ClientNode>(net, address, std::move(name), matchmaker, sim, no_punch));
         return *clients_.back();
     }
 

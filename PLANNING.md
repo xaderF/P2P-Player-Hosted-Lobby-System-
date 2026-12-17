@@ -154,7 +154,7 @@ Any state ──error / timeout / kicked / host lost / leave──► Browser (w
 
 On the host side, each new `INTRODUCE` starts a `Puncher` for that joiner while the room keeps running. A successful `CONNECT_REQ` adds the joiner to the roster and broadcasts the roster (today as `PLAYER_JOINED`; see §7 on `LOBBY_STATE`).
 
-**Built so far (end of Phase 4):** `App` has the states `Idle`, `Hosting`, `Joining` and `InRoom`. A joiner goes straight from `INTRODUCE` to connecting to the host's public address. There is no `Punching` state yet: that arrives in Phase 5. `Creating` isn't a separate state either: the host starts accepting connections at once and the lobby is listed when `LOBBY_CREATED` arrives.
+**Built (Phase 5):** `App` has the states `Idle`, `Hosting`, `Joining`, `Punching` and `InRoom`. There is no separate `Connecting` state: `InRoom` covers it until `CONNECT_ACCEPT` arrives. `Creating` isn't a separate state either: the host starts accepting connections at once, and the lobby is listed when `LOBBY_CREATED` arrives.
 
 ### 2.4 Main loop (same shape in both apps)
 
@@ -276,7 +276,7 @@ Sent connectionless (no handshake, no transport reliability). Each request carri
 | `MM_HEARTBEAT` | 0x16 | host → mm | lobby_id, player_count (every 1 s; keeps the lobby listed and the NAT mapping alive) |
 | `CLOSE_LOBBY` | 0x17 | host → mm | lobby_id (sent twice; the 15 s expiry covers the rest) |
 | `MM_ERROR` | 0x18 | mm → any | request_id (0 = about a heartbeat), code (invalid request, not found, full, wrong password, server full) |
-| `RELAY` | 0x19 | either ↔ mm | peer ip:port, wrapped peer packet. Sent with header flags `connectionless` + `relayed`. On the way in, `peer` is the destination; the matchmaker rewrites it to the sender before forwarding. Only forwarded between pairs the matchmaker introduced (Phase 5; codec and forwarding built, client side not yet connected) |
+| `RELAY` | 0x19 | either ↔ mm | peer ip:port, wrapped peer packet. Sent with header flags `connectionless` + `relayed`. On the way in, `peer` is the destination; the matchmaker rewrites it to the sender before forwarding. Only forwarded between pairs the matchmaker introduced (Phase 5) |
 
 ### Peer messages (client ↔ host)
 Sent over a transport connection, except `PUNCH`, which is connectionless. Rows with a code have an encoder and decoder; rows marked *(codec only)* aren't used by the app yet; rows without a code are planned.
@@ -290,7 +290,7 @@ Sent over a transport connection, except `PUNCH`, which is connectionless. Rows 
 | `PLAYER_JOINED` | 0x34 | reliable | player_id, name |
 | `PLAYER_LEFT` | 0x35 | reliable | player_id, reason |
 | `LEAVE` | 0x36 | reliable | reason (quit, host closed, timed out, kicked) |
-| `PUNCH` | 0x37 | connectionless | lobby_id, reply flag. Each side probes every candidate every 50 ms; a probe is answered with `reply = 1`, so one round trip proves the path both ways *(codec only; `Puncher` built but untested)* |
+| `PUNCH` | 0x37 | connectionless | lobby_id, reply flag. Each side probes every candidate every 50 ms; a probe is answered with `reply = 1`, so one round trip proves the path both ways. Probes from anyone not introduced are ignored, never answered |
 | `INPUT` | 0x38 | unreliable, sequenced | buttons (u8: up/down/left/right). The held state is resent, not edges, so a lost packet only delays it. *(codec only.)* The planned `client_tick` was dropped: add it back if prediction (Phase 10) needs it |
 | `SNAPSHOT` | 0x39 | unreliable, sequenced | host tick (u32, 60 Hz), ≤ 4 × [player_id, x, y] (quantized to i16) *(codec only)* |
 | `LOBBY_STATE` | — | reliable | full roster: ids, names, ready flags, host id, privacy |
@@ -376,7 +376,7 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 
 **Done when:** on localhost, a headless host creates a lobby, a second client lists it and joins, and both receive `INTRODUCE` and then chat. *(Done: `tests/e2e/run.sh lobby` does this with three real processes, then checks that the host leaving unlists the lobby and that the matchmaker exits cleanly on SIGINT. `LobbyFlowTest` covers the same flow in-process, plus passwords, expiry and retries at 25% loss. 188 tests pass on Apple Clang and GCC 15, in Debug and Release.)*
 
-### Phase 5: NAT traversal and relay (in progress)
+### Phase 5: NAT traversal and relay (code complete; deployment and the real cross-network test remain)
 
 **Pre-work: fixes from the 2026-12-16 review.** Do these first: the first two block NAT traversal directly. Each gets a regression test.
 - [x] Connection salt (§3): fixes silent message loss when a peer reconnects from the same address. Header is now 16 bytes
@@ -391,16 +391,18 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 
 **Traversal.**
 - [x] `PUNCH` and `RELAY` messages in the codec
-- [x] `Puncher`: probes public and private candidates every 50 ms for 3 s, answers probes, skips unusable candidates *(no tests yet)*
-- [x] `RelayIo`: `PacketIo` decorator that wraps and unwraps relayed packets *(no tests yet)*
-- [x] Matchmaker relay forwarding: only between introduced pairs, separate rate limit, idle expiry, pair cap *(no tests yet)*
-- [ ] Unit tests for `Puncher`, `RelayIo` and the matchmaker relay
-- [ ] A NAT model in the in-memory test network (see §5), so punching and relay fallback are tested in CI
-- [ ] Connect it all in `App`: host and joiner start a `Puncher` on `INTRODUCE`; on `Direct`, connect to that address; on `TimedOut`, mark the peer as relayed and connect through `RelayIo`. Add a `Punching` state (§2.3)
-- [ ] Show "direct" or "relayed" in `/who` and in the join message
-- [ ] A `--no-punch` flag to force the relay for testing
-- [ ] Give heartbeats their own rate-limit budget on the matchmaker (or exempt them), so many hosts behind one public IP don't lose their lobbies
-- [ ] Deploy the matchmaker to a VPS with UDP support (decide the provider first: §7)
+- [x] `Puncher`: probes public and private candidates every 50 ms for 3 s, answers probes, skips unusable candidates (`PuncherTest`, 8 tests)
+- [x] `RelayIo`: `PacketIo` decorator that wraps and unwraps relayed packets (`RelayIoTest`, 7 tests)
+- [x] Matchmaker relay forwarding: only between introduced pairs, separate rate limit, idle expiry, pair cap (`RelayTest`, 6 tests)
+- [x] A NAT model in the in-memory test network: port-restricted cone and symmetric routers, filtering, no hairpinning (§5)
+- [x] Connected in `App`: a `Punching` state; the joiner connects to whichever candidate answers, or through `RelayIo` after 3 s; the host probes each introduced joiner to open its own NAT. The client stack is now socket → (NetSim) → `RelayIo` → `Endpoint`
+- [x] "direct" or "relayed" in `/who` (both sides) and in the join messages
+- [x] A `--no-punch` flag to force the relay for testing
+- [x] Heartbeats have their own rate-limit budget on the matchmaker (50/s, burst 100 per IP)
+- [ ] Deploy the matchmaker to a VPS with UDP support (decide the provider first: §7). **Blocked on you:** needs an account and the provider choice
+- [ ] Run the real cross-network test (home ↔ friend, home ↔ hotspot) and write it up in `docs/`. **Blocked on** the deployment
+
+*(Code done 2026-12-16: 245 tests pass in Debug and Release. `NatTraversalTest` (10 tests) covers cone↔cone direct, public host, same-LAN via the private address, symmetric → relay, both symmetric, `--no-punch`, a relayed session idle for 40 s, a killed relayed player, and cancelling mid-punch. Checked by breaking `Puncher` on purpose: exactly the 3 direct-path tests failed. Also checked by hand with real processes on loopback: `--no-punch` chat goes through the matchmaker relay, and `/who` shows "relayed" on both sides.)*
 
 **Done when:** two machines on different networks chat with no port forwarding, the hotspot case either punches through or falls back to the relay, and the result is logged in `docs/`.
 
@@ -483,11 +485,11 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - No encryption. Chat travels in plaintext. Acceptable for a demo, and documented.
 - Passwords are hashed client-side before they're sent. This isn't real security without TLS/DTLS, and the README should say so.
 - Connection salt to prevent trivial spoofing (§3, scheduled for Phase 5). It stops off-path attackers only: anyone who can see the traffic can read the salt.
-- The matchmaker rate-limits every request per source IP (10/s, burst 20), and relay traffic separately (300/s, burst 600). Rate-limited requests get no reply. Heartbeats currently share the request budget, which can hurt many hosts behind one shared IP (fix in Phase 5).
+- The matchmaker rate-limits requests per source IP (10/s, burst 20), with separate budgets for heartbeats (50/s, burst 100) and relay traffic (300/s, burst 600). Rate-limited requests get no reply.
 - Reflection: UDP source addresses can be forged, so an attacker could make the matchmaker send replies to a victim. A `LOBBY_LIST` reply can be roughly 20× the size of the request, so the per-IP rate limit is what caps the damage. A forged `JOIN_LOBBY` also makes a host probe a third party's address; the probes are small and stop after 3 s.
 - The relay forwards only between pairs the matchmaker introduced, so it can't be used as an open proxy to hide an attacker's address.
 - The host attributes chat, so clients can't speak as each other. Phase 7 adds unique names and a per-player chat rate limit.
-- A connection that never sends `CONNECT_REQUEST` must not hold a slot forever (join deadline, Phase 5).
+- A connection that never sends `CONNECT_REQUEST` is dropped after 5 s, so it can't hold a slot (join deadline, Phase 5).
 - The decoder validates every length field. Fuzz testing backs this up.
 
 ---
@@ -537,3 +539,6 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-16 | The salt lives in the header (16 bytes), not the payload | One check in one place for every connection packet; connectionless packets carry 0. Costs 4 bytes per packet |
 | 2026-12-16 | A Hello with a new salt from a known address replaces the connection (`CloseReason::Replaced`) | A restarted peer gets a clean connection at once instead of waiting 5 s for the ghost to time out |
 | 2026-12-16 | The main loop handles events before `update()`, and sleeps until `Endpoint::next_deadline()` (max 100 ms) | Replies go out in the same pass, and the client stops waking 100 times a second when idle |
+| 2026-12-16 | The host probes each joiner too, but only the joiner chooses the path | The host's outgoing probes are what open its NAT; letting one side decide avoids the two sides picking different paths |
+| 2026-12-16 | `RelayIo` sits above `NetSim` in the client stack | Relayed traffic gets the simulated loss and lag too, so `--simulate-*` tests the relay path |
+| 2026-12-16 | NAT behavior is modeled in `MemoryNetwork` (cone and symmetric, no hairpin) | Punching and relay fallback run in CI in milliseconds; real routers stay a manual test |

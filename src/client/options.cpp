@@ -38,6 +38,7 @@ std::string usage() {
            "  --port <n>               local UDP port (default: 7777 with --host, else any)\n"
            "  --password <pw>          lobby password (with --host or --connect)\n"
            "  --max-players <2-4>      lobby size when hosting (default: 4)\n"
+           "  --no-punch               skip hole punching; always relay through the matchmaker\n"
            "  --simulate-loss <0-100>  drop this % of packets (each direction)\n"
            "  --simulate-lag <ms>      add this much one-way latency\n"
            "  --simulate-jitter <ms>   vary latency by up to ± this much\n"
@@ -94,6 +95,8 @@ std::expected<Options, std::string> parse_options(std::span<const std::string_vi
             o.headless = true;
         } else if (arg == "--host") {
             o.host = true;
+        } else if (arg == "--no-punch") {
+            o.no_punch = true;
         } else if (arg == "--connect") {
             const auto a = address();
             if (!a) return std::unexpected(a.error());
