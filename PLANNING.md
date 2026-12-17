@@ -152,7 +152,9 @@ Browser
 Any state ──error / timeout / kicked / host lost / leave──► Browser (with a message)
 ```
 
-On the host side, each new `INTRODUCE` starts a `Puncher` for that joiner while the room keeps running. A successful `CONNECT_REQ` adds the joiner to the roster and broadcasts `LOBBY_STATE`.
+On the host side, each new `INTRODUCE` starts a `Puncher` for that joiner while the room keeps running. A successful `CONNECT_REQ` adds the joiner to the roster and broadcasts the roster (today as `PLAYER_JOINED`; see §7 on `LOBBY_STATE`).
+
+**Built so far (end of Phase 4):** `App` has the states `Idle`, `Hosting`, `Joining` and `InRoom`. A joiner goes straight from `INTRODUCE` to connecting to the host's public address. There is no `Punching` state yet: that arrives in Phase 5. `Creating` isn't a separate state either: the host starts accepting connections at once and the lobby is listed when `LOBBY_CREATED` arrives.
 
 ### 2.4 Main loop (same shape in both apps)
 
@@ -169,6 +171,8 @@ loop:
       client → send INPUT
   actions = ui.draw(models)  → session.handle(actions)
 ```
+
+The order matters: handle incoming events *before* `endpoint.update()`, so replies queued while handling them go out in the same pass and carry the acks. `peer_client` currently calls `update()` first, which adds up to one loop pass (10 ms) to every request/reply round trip. It also wakes every 10 ms even when idle, where the timeout above would let it sleep until the next resend, heartbeat or tick. Both fixes are in Phase 5's pre-work.
 
 ### 2.5 Data flow: from a key press to every screen
 
@@ -188,19 +192,23 @@ loop:
 ├── src/
 │   ├── platform/    fd, udp_socket, address, poller, signal_pipe, clock
 │   ├── wire/        buffer, header, seq
-│   ├── transport/   connection, endpoint, net_sim, rtt
-│   ├── protocol/    messages, codec
-│   ├── matchmaker/  main, lobby_registry, introducer, relay, rate_limiter
-│   ├── client/      main, app, matchmaker_client, puncher, host_session,
-│   │                client_session, lobby_model, simulation, interpolator, ui/
-│   └── netlab/      main, process, scenario
-├── tests/           one test file per module, plus fuzz/
-├── docs/            diagrams, GIFs, write-ups
+│   ├── transport/   connection, endpoint, net_sim, rtt, ack_tracker,
+│   │                reliable_receiver, packet_io
+│   ├── protocol/    messages, codec, password, send
+│   ├── matchmaker/  main, matchmaker_server, lobby_registry, rate_limiter
+│   ├── client/      main, app, options, matchmaker_client, puncher, relay_io,
+│   │                host_session, client_session, text
+│   │                (planned: lobby_model, simulation, interpolator, ui/)
+│   ├── netlab/      main (stub; planned: process, scenario)
+│   └── tools/       udp_echo (Phase 1 dev tool)
+├── tests/           one test file per module, support/ (in-memory network,
+│                    multi-peer World), e2e/run.sh; planned: fuzz/
+├── docs/            planned: diagrams, GIFs, cross-network results
 ├── README.md
 └── PLANNING.md
 ```
 
-CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, and `p2p_protocol`. The executables `matchmaker`, `peer_client`, and `netlab` link against them. Library code never includes raylib.
+CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, and `p2p_protocol`, plus the app-logic libraries `p2p_matchmaker_core` and `p2p_client_core` (so tests can run whole apps in-process). The executables `matchmaker`, `peer_client`, and `netlab` link against them. Library code never includes raylib.
 
 ---
 
@@ -219,7 +227,16 @@ CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, and `
 
 > Note: the original outline had only `seq` and `ack_bitfield`. A bitfield needs an `ack` base sequence to be relative to, so that field was added.
 
-Later: add a 4-byte **connection salt**, exchanged at join, so a spoofed source address can't inject `KICK`/`LEAVE` packets. It's cheap and worth discussing in interviews.
+**Planned for Phase 5: a 4-byte connection salt.** This was originally a "later" item for anti-spoofing, but it's also needed for correctness. Today a connection is identified only by the peer's IP:port. If a peer crashes and comes back on the same address within 5 s (easy behind a NAT that reuses the mapping), the old connection's ack window falsely acks the new peer's packets, its reliable messages are dropped as duplicates, and neither side ever times out because both keep hearing each other. (Reproduced on 2026-12-16: 0 messages delivered over 30 s, and the sender saw none pending.)
+
+Sketch:
+- The connecting side picks a random non-zero `salt` and sends it in every Hello.
+- The accepting side echoes it. Every later packet in both directions carries it (header grows to 16 bytes, or the salt goes in the first 4 payload bytes of every connection packet; pick one and log it).
+- A packet whose salt doesn't match the connection's is dropped and counted.
+- A Hello from a known address with a *new* salt replaces the old connection: emit `Disconnected{Replaced}` for the old one, then `Connected` for the new one.
+- The connecting side stays `Connecting` until it receives a packet echoing its own salt, so stale packets from an old connection can't complete the handshake.
+
+As a bonus, an off-path attacker who spoofs a player's source address can no longer inject `LEAVE` or `CHAT` without also guessing the salt.
 
 ### Reliability
 - Every packet carries acks for free (piggybacking).
@@ -227,7 +244,7 @@ Later: add a 4-byte **connection salt**, exchanged at join, so a spoofed source 
 - Reliable messages sit in a send queue until acked. Resend after `RTT * 1.5` (minimum 100 ms). There is no retry limit: a dead peer is caught by the 5 s timeout instead.
 - At most 32 reliable messages are in flight at once, which is about what one header's `ack` + `ack_bits` can acknowledge (33 packets).
 - The receiver dedupes reliable messages by message ID and delivers them in order for the lobby channel.
-- Movement inputs and snapshots are unreliable but sequenced: drop anything older than the newest seen.
+- Movement inputs and snapshots are unreliable but sequenced: drop anything older than the newest seen. Today "newest seen" is one value per connection, shared by every unreliable type, so a newer packet of one type makes an older packet of another type stale. That's harmless while only one unreliable type flows each way, but Phase 6 should track it per message type.
 - RTT is an exponentially smoothed average of ack round-trips, sampled only from the newest acked packet (older ones in the bitfield may have been acked late, which would inflate the estimate). Show it in the UI.
 
 ### Transport control packets (built in Phase 2)
@@ -256,10 +273,10 @@ Sent connectionless (no handshake, no transport reliability). Each request carri
 | `MM_HEARTBEAT` | 0x16 | host → mm | lobby_id, player_count (every 1 s; keeps the lobby listed and the NAT mapping alive) |
 | `CLOSE_LOBBY` | 0x17 | host → mm | lobby_id (sent twice; the 15 s expiry covers the rest) |
 | `MM_ERROR` | 0x18 | mm → any | request_id (0 = about a heartbeat), code (invalid request, not found, full, wrong password, server full) |
-| `RELAY` | — | either ↔ mm | wrapped peer packet (fallback path, Phase 5) |
+| `RELAY` | 0x19 | either ↔ mm | peer ip:port, wrapped peer packet. Sent with header flags `connectionless` + `relayed`. On the way in, `peer` is the destination; the matchmaker rewrites it to the sender before forwarding. Only forwarded between pairs the matchmaker introduced (Phase 5; codec and forwarding built, client side not yet connected) |
 
 ### Peer messages (client ↔ host)
-Sent over a transport connection. Rows with a code are built (Phases 3–4); the rest are planned.
+Sent over a transport connection, except `PUNCH`, which is connectionless. Rows with a code have an encoder and decoder; rows marked *(codec only)* aren't used by the app yet; rows without a code are planned.
 
 | Type | Code | Channel | Payload |
 |---|---|---|---|
@@ -270,9 +287,9 @@ Sent over a transport connection. Rows with a code are built (Phases 3–4); the
 | `PLAYER_JOINED` | 0x34 | reliable | player_id, name |
 | `PLAYER_LEFT` | 0x35 | reliable | player_id, reason |
 | `LEAVE` | 0x36 | reliable | reason (quit, host closed, timed out, kicked) |
-| `PUNCH` | — | unreliable | nonce (spammed from both sides until one is received) |
-| `INPUT` | — | unreliable, sequenced | input_flags (u8: up/down/left/right), client_tick |
-| `SNAPSHOT` | — | unreliable, sequenced | host_tick, [player_id, x, y] (quantized to i16) |
+| `PUNCH` | 0x37 | connectionless | lobby_id, reply flag. Each side probes every candidate every 50 ms; a probe is answered with `reply = 1`, so one round trip proves the path both ways *(codec only; `Puncher` built but untested)* |
+| `INPUT` | 0x38 | unreliable, sequenced | buttons (u8: up/down/left/right). The held state is resent, not edges, so a lost packet only delays it. *(codec only.)* The planned `client_tick` was dropped: add it back if prediction (Phase 10) needs it |
+| `SNAPSHOT` | 0x39 | unreliable, sequenced | host tick (u32, 60 Hz), ≤ 4 × [player_id, x, y] (quantized to i16) *(codec only)* |
 | `LOBBY_STATE` | — | reliable | full roster: ids, names, ready flags, host id, privacy |
 | `SET_READY` | — | reliable | bool |
 | `KICK` | — | reliable | target player_id (host only, validated) |
@@ -287,6 +304,8 @@ All text fields must be printable: bytes below 0x20 and 0x7F are rejected, so a 
 4. Both peers send `PUNCH` to each other's public (and private) addresses every 50 ms for up to 3 s.
 5. The first `PUNCH` received means the path works. Continue with `CONNECT_REQ`.
 6. On timeout, both sides switch to `RELAY` through the matchmaker. The UI shows a "relayed" badge.
+
+**The private candidate must be a real LAN address.** The socket is bound to `0.0.0.0`, so `getsockname()` reports `0.0.0.0:port`, and that's what clients currently send as their private address (`src/client/main.cpp`). `Puncher` skips `0.0.0.0`, so the same-LAN path would never be tried, and many home routers don't support hairpinning (sending to their own public address from inside). Fix: take the IP from `local_address_toward(matchmaker)` (already in `platform/udp_socket`, not yet called) and the port from the bound socket.
 
 **Known risk:** many mobile hotspots and carrier-grade NATs are *symmetric*, so the port the matchmaker sees won't be the port the peer has to target, and hole punching will fail. That's why the relay fallback is in the MVP and not a stretch goal. For the demo, check that at least one cross-network pair punches directly (home Wi-Fi ↔ a friend's home Wi-Fi is the most reliable), and record the hotspot case as a relay demo.
 
@@ -317,7 +336,7 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - [x] Warnings as errors; ASan/UBSan in debug builds; `.clang-format`; `.clang-tidy` (config only, not enforced in CI yet)
 - [x] `CMakePresets.json` (`debug`, `release`)
 
-**Done when:** CI passes on an empty project. *(Passes locally on macOS in Debug and Release. CI hasn't run yet because nothing has been pushed.)*
+**Done when:** CI passes on an empty project. *(Passes locally on macOS in Debug and Release. `main` is now pushed to GitHub: check the Actions tab to confirm CI is green, then tick this phase.)*
 
 ### Phase 1: Platform + wire format ✅
 - [x] `Fd`, `UdpSocket`, `Address`, `Poller`, `Clock`/`FakeClock`
@@ -354,11 +373,28 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 
 **Done when:** on localhost, a headless host creates a lobby, a second client lists it and joins, and both receive `INTRODUCE` and then chat. *(Done: `tests/e2e/run.sh lobby` does this with three real processes, then checks that the host leaving unlists the lobby and that the matchmaker exits cleanly on SIGINT. `LobbyFlowTest` covers the same flow in-process, plus passwords, expiry and retries at 25% loss. 188 tests pass on Apple Clang and GCC 15, in Debug and Release.)*
 
-### Phase 5: NAT traversal and relay
-- [ ] `Puncher` that tries both public and private candidate addresses
-- [ ] `Relay` in the matchmaker; the client falls back to it automatically and shows a "relayed" state
+### Phase 5: NAT traversal and relay (in progress)
+
+**Pre-work: fixes from the 2026-12-16 review.** Do these first: the first two block NAT traversal directly. Each gets a regression test.
+- [ ] Connection salt (§3): fixes silent message loss when a peer reconnects from the same address. Regression test: the restart scenario in `endpoint_test.cpp`
+- [ ] Send the real LAN IP as the private candidate, not `0.0.0.0` (§3, NAT traversal flow)
+- [ ] `/leave` while joining cancels the pending matchmaker `JOIN`. Today it keeps retrying, and a late failure moves `App` to `Idle` even if the user has since started hosting. Only handle a join failure while in `Joining`
+- [ ] Join deadline on the host: a connection that hasn't sent `CONNECT_REQUEST` within 5 s is dropped. Today a Hello followed by keep-alives holds one of the 8 connection slots forever
+- [ ] Main loop: handle events before `endpoint.update()`, and sleep until the next deadline instead of waking every 10 ms (§2.4)
+- [ ] Re-register the lobby automatically when the matchmaker says it no longer knows it (matchmaker restart), instead of asking the user to `/create` again
+
+**Traversal.**
+- [x] `PUNCH` and `RELAY` messages in the codec
+- [x] `Puncher`: probes public and private candidates every 50 ms for 3 s, answers probes, skips unusable candidates *(no tests yet)*
+- [x] `RelayIo`: `PacketIo` decorator that wraps and unwraps relayed packets *(no tests yet)*
+- [x] Matchmaker relay forwarding: only between introduced pairs, separate rate limit, idle expiry, pair cap *(no tests yet)*
+- [ ] Unit tests for `Puncher`, `RelayIo` and the matchmaker relay
+- [ ] A NAT model in the in-memory test network (see §5), so punching and relay fallback are tested in CI
+- [ ] Connect it all in `App`: host and joiner start a `Puncher` on `INTRODUCE`; on `Direct`, connect to that address; on `TimedOut`, mark the peer as relayed and connect through `RelayIo`. Add a `Punching` state (§2.3)
+- [ ] Show "direct" or "relayed" in `/who` and in the join message
 - [ ] A `--no-punch` flag to force the relay for testing
-- [ ] Deploy the matchmaker to a VPS with UDP support
+- [ ] Give heartbeats their own rate-limit budget on the matchmaker (or exempt them), so many hosts behind one public IP don't lose their lobbies
+- [ ] Deploy the matchmaker to a VPS with UDP support (decide the provider first: §7)
 
 **Done when:** two machines on different networks chat with no port forwarding, the hotspot case either punches through or falls back to the relay, and the result is logged in `docs/`.
 
@@ -366,6 +402,12 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - [ ] `LobbyModel`, `Simulation::step` (with unit tests), `HostSession` tick loop, `ClientSession` input sending
 - [ ] `SNAPSHOT` encoding (quantized `i16` positions) and the `Interpolator`
 - [ ] raylib `RoomScreen`: draws the squares and handles arrow-key input
+- [ ] Unreliable sequencing per message type, not per connection (§3, Reliability), with a test that interleaves `INPUT` and `SNAPSHOT`
+- [ ] Create `game/world.hpp` (room size, speed, quantization scale). `messages.hpp` already points to it for the `i16` position scale
+- [ ] Interpolate on the host's tick from `SNAPSHOT`, not on arrival time, so jitter doesn't show as stutter
+- [ ] Host validation of `INPUT`: drop packets with unknown button bits, and ignore input from players who aren't in the room
+- [ ] Headless `/stats` command: RTT, resends, duplicates and stale drops for each connection. It's cheap, it's useful while tuning, and it's the data source for the Phase 10 overlay
+- [ ] Write down the bandwidth budget: bytes per second for 4 players at 20 Hz in each direction, including headers and acks. Check it against the relay rate limit (300 packets/s per IP)
 
 **Done when:** four local clients move smoothly with `--simulate-lag 120 --simulate-loss 10`.
 
@@ -374,14 +416,23 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - [ ] Room UI: chat panel, ready toggle, and host-only controls (kick, privacy toggle, start/reset)
 - [ ] Host-side validation: ignore commands from non-hosts and impossible inputs
 - [ ] Error and kick messages shown when a player returns to the browser
+- [ ] Settle `LOBBY_STATE` vs `PLAYER_JOINED`/`PLAYER_LEFT` before adding ready flags and privacy (§7)
+- [ ] Unique names in a room: the host adds a suffix (`bob#2`) when a name is taken, so nobody can pose as the host or another player
+- [ ] Per-player chat rate limit on the host (for example 5 lines/s with a small burst), so one client can't flood everyone
+- [ ] A kicked player's address can't rejoin the same lobby for the rest of the session
 
 **Done when:** the whole flow (browse → join → ready → play → kick) works through the UI alone, with no command-line flags beyond the matchmaker address.
 
 ### Phase 8: Resilience and netlab
-- [ ] When the host is lost, clients return to the browser and the host's lobby leaves the matchmaker list
+- [ ] When the host is lost, clients return to the browser and the host's lobby leaves the matchmaker list *(mostly there: clients already return to the browser on host timeout, and a dead host's lobby expires after 15 s. What's left is an end-to-end test of the `kill -9` host case and showing the reason in the UI)*
 - [ ] `netlab` with the `Process` and `Scenario` types; scenarios `4-players`, `lossy-join`, `kill-host`, `kick`
 - [ ] `netlab` scenarios run in CI
 - [ ] libFuzzer target on the protocol decoder
+- [ ] A second fuzz target on `Connection`/`Endpoint`: feed sequences of random packets (valid headers, random seq/ack/ack_bits/flags) and check that nothing crashes and that the invariants hold (pending queue bounded, nothing delivered twice). The decoder is the easy part; the ack and reorder logic is where subtle bugs live
+- [ ] Wraparound soak test on `FakeClock`: run a connection past 65,536 packets and 65,536 reliable messages at 10% loss, and check that delivery, acks and RTT still behave. At 20 Hz plus acks, a real session wraps `seq` in about 30–60 minutes
+- [ ] A `matchmaker-restart` netlab scenario: hosts re-register, and lobbies come back without user action
+- [ ] The matchmaker logs a one-line stats summary every 60 s (lobbies, requests, rate-limited, relayed packets, relay pairs)
+- [ ] Enforce `clang-tidy` in CI (Phase 0 left it as config only)
 
 **Done when:** every scenario passes in CI, and the fuzzer runs for 10 minutes without a crash.
 
@@ -389,6 +440,10 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - [ ] Record a side-by-side GIF across two networks
 - [ ] README: final diagrams, a "How NAT traversal works here" section, the threat model, and lessons learned
 - [ ] Remove the under-construction banner and tick the scope checklists
+- [ ] Sequence diagrams in `docs/`: the connect handshake (with salt), a reliable resend, hole punching, and relay fallback
+- [ ] Deployment files in the repo (Dockerfile, plus the chosen provider's config), so the matchmaker can be redeployed with one command
+- [ ] Measured numbers in the README: RTT and delivery at 0/10/30% simulated loss, and the direct-vs-relayed share from the cross-network tests
+- [ ] Update the README packet-layout diagram if the salt changes the header size
 
 **Done when:** a stranger can clone the repo, build it, and run a demo using only the README.
 
@@ -397,12 +452,22 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - [ ] Client-side prediction and reconciliation
 - [ ] Winsock2 port
 - [ ] Debug overlay: RTT, loss %, and bytes/sec in each direction
+- [ ] NAT type detection: the matchmaker listens on a second port, and the client compares the public port each one sees. If they differ, the NAT is symmetric, so skip the 3 s punch attempt and go straight to the relay
+- [ ] Pack several messages into one packet (§2.2 leaves this as a later optimization). Fewer packets also means less relay rate-limit pressure
+- [ ] Delta-compressed snapshots against the last snapshot the client acked
+- [ ] A Wireshark Lua dissector for the protocol: a strong demo artifact, and handy for debugging the cross-network tests
+- [ ] IPv6 / dual-stack sockets (`Address` is IPv4-only today)
+- [ ] Web status page for the matchmaker (see §7)
 
 ---
 
 ## 5. Testing strategy
 - **Unit tests:** serializer round-trips, seq wraparound, ack bitfield math, reliable queue behavior under reordered and dropped acks, lobby registry expiry.
-- **Fuzzing (cheap win):** a libFuzzer target on the packet decoder. Malformed packets must never crash the process.
+- **Fuzzing (cheap win):** a libFuzzer target on the packet decoder. Malformed packets must never crash the process. Then a second target on `Connection`/`Endpoint` for the ack and reorder logic (Phase 8).
+- **In-process integration (built):** `DirectChatTest` and `LobbyFlowTest` run whole hosts, clients and the matchmaker on one `FakeClock` over the in-memory network, so a 15 s scenario takes milliseconds.
+- **NAT model (Phase 5):** teach the in-memory network to act like a NAT. Each simulated machine sits behind a NAT that rewrites its source address to a public one, and inbound packets are dropped unless that machine has sent to the sender first (port-restricted cone). A "symmetric" mode allocates a new public port for each destination. Then these all run in CI with no real network: punching succeeds between two cone NATs, punching fails and the relay takes over with a symmetric NAT, and the same-LAN case works through the private candidate.
+- **Regression tests:** every bug found in review gets a test that fails before the fix, starting with the peer-restart scenario (§3).
+- **End-to-end (built):** `tests/e2e/run.sh direct|lobby` runs real processes; ctest runs it. Phase 8 replaces it with `netlab` scenarios.
 - **Integration:** `netlab` scenarios run in CI on loopback with the simulator enabled.
 - **Manual:** cross-network checks (home ↔ friend, home ↔ hotspot), with results written up in `docs/`.
 
@@ -411,17 +476,23 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 ## 6. Security and threat model (brief, for the README)
 - No encryption. Chat travels in plaintext. Acceptable for a demo, and documented.
 - Passwords are hashed client-side before they're sent. This isn't real security without TLS/DTLS, and the README should say so.
-- Connection salt to prevent trivial spoofing (see the protocol section).
-- Rate-limit `LIST_LOBBIES`/`CREATE_LOBBY` per source IP on the matchmaker.
+- Connection salt to prevent trivial spoofing (§3, scheduled for Phase 5). It stops off-path attackers only: anyone who can see the traffic can read the salt.
+- The matchmaker rate-limits every request per source IP (10/s, burst 20), and relay traffic separately (300/s, burst 600). Rate-limited requests get no reply. Heartbeats currently share the request budget, which can hurt many hosts behind one shared IP (fix in Phase 5).
+- Reflection: UDP source addresses can be forged, so an attacker could make the matchmaker send replies to a victim. A `LOBBY_LIST` reply can be roughly 20× the size of the request, so the per-IP rate limit is what caps the damage. A forged `JOIN_LOBBY` also makes a host probe a third party's address; the probes are small and stop after 3 s.
+- The relay forwards only between pairs the matchmaker introduced, so it can't be used as an open proxy to hide an attacker's address.
+- The host attributes chat, so clients can't speak as each other. Phase 7 adds unique names and a per-player chat rate limit.
+- A connection that never sends `CONNECT_REQUEST` must not hold a slot forever (join deadline, Phase 5).
 - The decoder validates every length field. Fuzz testing backs this up.
 
 ---
 
 ## 7. Open questions
-- [ ] VPS for the matchmaker: which free or cheap provider supports inbound UDP? (Fly.io does. Render's free tier is HTTP-only, so it's probably out.)
-- [ ] Should the matchmaker also speak a tiny HTTP endpoint (`/lobbies`) for a web status page? It would be good for the demo, but it's extra scope.
+- [ ] **VPS for the matchmaker** (now blocks the end of Phase 5): which free or cheap provider supports inbound UDP? Fly.io does. Render's free tier is HTTP-only, so it's probably out. Also worth checking: Oracle Cloud's always-free VM, or a small Hetzner/DigitalOcean box (a plain VM gives full control of UDP ports). Decide before the Phase 5 traversal work, so cross-network testing isn't stuck at the end.
+- [ ] Should the matchmaker also speak a tiny HTTP endpoint (`/lobbies`) for a web status page? It would be good for the demo, but it's extra scope. (Listed under Phase 10.)
 - [x] ~~Is `std::expected` available on the target compilers?~~ Yes, in C++23 mode on Apple Clang 16 and GCC 14. It isn't available in C++20 mode, so the build uses C++23.
-- [ ] Password handling: is hashing with a lobby-specific salt enough for the demo?
+- [ ] **Password handling:** is hashing with a lobby-specific salt enough for the demo? The code doesn't salt today: `protocol/password.hpp` is a plain FNV-1a of the password, so the same password gives the same hash in every lobby. Options: (a) accept that and close the question, since §6 already says this isn't security; or (b) hash `lobby name + password`, which costs one line on each side and stops a sniffed hash working in other lobbies.
+- [ ] **Roster updates: `LOBBY_STATE` or incremental messages?** §3 plans one full `LOBBY_STATE` message, but the code sends `PLAYER_JOINED` / `PLAYER_LEFT`. Before Phase 7 adds ready flags, privacy and kicks, pick one. Suggestion: send the full `LOBBY_STATE` on every change (at most 4 players, so it's tiny), because one message can't get out of step and new fields don't need new message types. Keep `PLAYER_JOINED`/`PLAYER_LEFT` only if you want join and leave notices with a reason in the chat log.
+- [ ] **Header size for the salt:** grow the header to 16 bytes, or put the salt at the start of each connection packet's payload? Growing the header is cleaner, but it changes the documented 12-byte layout and every header test.
 
 ---
 
@@ -453,3 +524,7 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-14 | `Endpoint::set_accept_incoming` toggles at runtime | One socket serves both the lobby browser (refuse connections) and hosting (accept them) |
 | 2026-12-14 | Matchmaker defaults to port 9000, hosts to 7777 | Both can run on one machine without flags |
 | 2026-12-14 | App logic is a library (`p2p_client_core`, `p2p_matchmaker_core`); `main()` only owns sockets and `poll()` | Whole multi-peer scenarios run in-process on a `FakeClock`; a 15 s expiry test takes milliseconds |
+| 2026-12-16 | Connection salt moves from "later" to the start of Phase 5 | A reproduced bug: a peer that reconnects from the same address within 5 s has its messages falsely acked and dropped, and neither side times out. Identifying a connection by address alone isn't enough |
+| 2026-12-16 | The private candidate's IP comes from `local_address_toward(matchmaker)`, not the bound socket | A socket bound to `0.0.0.0` reports `0.0.0.0`, which `Puncher` skips, so the same-LAN path was never tried |
+| 2026-12-16 | Phase 5 starts with the review fixes, each with a regression test | Two of them block NAT traversal directly, and they're cheaper to fix before `Puncher` and `RelayIo` are connected to `App` |
+| 2026-12-16 | NAT behavior gets modeled in the in-memory test network | Punching and relay fallback can then be tested in CI; real cross-network tests stay manual |
