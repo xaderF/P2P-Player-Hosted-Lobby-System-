@@ -71,6 +71,29 @@ void MatchmakerServer::sweep(platform::TimePoint now) {
     relay_limiter_.prune(now);
     std::erase_if(relay_pairs_,
                   [&](const auto& entry) { return now - entry.second >= config_.relay_idle_ttl; });
+
+    // One line a minute: enough to watch a deployed server with `tail`.
+    // Counters are per interval, so a spike stands out.
+    if (config_.stats_interval > platform::Duration::zero()) {
+        if (!last_stats_log_) {
+            last_stats_log_ = now;
+        } else if (now - *last_stats_log_ >= config_.stats_interval) {
+            const auto& a = stats_at_last_log_;
+            const auto& b = stats_;
+            log("stats: " + std::to_string(registry_.size()) + " lobbies, " +
+                std::to_string(relay_pairs_.size()) + " relay pairs; last " +
+                std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                                   now - *last_stats_log_)
+                                   .count()) +
+                " s: " + std::to_string(b.requests - a.requests) + " requests, " +
+                std::to_string(b.rate_limited - a.rate_limited) + " rate-limited, " +
+                std::to_string(b.invalid - a.invalid) + " invalid, " +
+                std::to_string(b.relayed - a.relayed) + " relayed, " +
+                std::to_string(b.relay_denied - a.relay_denied) + " relay denied");
+            last_stats_log_ = now;
+            stats_at_last_log_ = stats_;
+        }
+    }
 }
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::CreateLobby& m,

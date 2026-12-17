@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -35,6 +36,8 @@ struct MatchmakerConfig {
     /// A relay pair is forgotten after this long without traffic.
     platform::Duration relay_idle_ttl = std::chrono::seconds{30};
     std::size_t max_relay_pairs = 4096;
+    /// How often sweep() logs a one-line stats summary (zero: never).
+    platform::Duration stats_interval = std::chrono::seconds{60};
 };
 
 struct MatchmakerStats {
@@ -63,7 +66,8 @@ class MatchmakerServer {
     void handle(const platform::Address& from, std::uint8_t type,
                 std::span<const std::byte> payload, platform::TimePoint now);
 
-    /// Expires silent lobbies and prunes rate-limit state. Call about once a second.
+    /// Expires silent lobbies, prunes rate-limit state, and logs a stats
+    /// line every stats_interval. Call about once a second.
     void sweep(platform::TimePoint now);
 
     [[nodiscard]] const LobbyRegistry& lobbies() const noexcept { return registry_; }
@@ -101,6 +105,8 @@ class MatchmakerServer {
     /// Peers introduced to each other, and when they last relayed.
     std::map<Pair, platform::TimePoint> relay_pairs_;
     MatchmakerStats stats_;
+    std::optional<platform::TimePoint> last_stats_log_;
+    MatchmakerStats stats_at_last_log_;
 };
 
 }  // namespace p2p::matchmaker

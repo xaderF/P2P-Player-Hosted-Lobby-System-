@@ -157,6 +157,29 @@ TEST_F(MatchmakerServerTest, JoinErrors) {
     EXPECT_TRUE(sent_of<pr::Introduce>().empty());
 }
 
+TEST(MatchmakerStats, OneSummaryLineAMinuteWithPerIntervalCounts) {
+    std::vector<std::string> lines;
+    MatchmakerServer server{MatchmakerConfig{}, [](const Address&, const pr::Message&) {},
+                            [&](std::string_view l) { lines.emplace_back(l); }, 1};
+    TimePoint now{};
+    const auto list = pr::encode(pr::ListLobbies{.request_id = 1});
+    ASSERT_TRUE(list.has_value());
+    for (int s = 0; s <= 125; ++s) {
+        if (s < 3) {
+            server.handle(kJoiner, std::to_underlying(pr::MessageType::ListLobbies), *list, now);
+        }
+        server.sweep(now);
+        now += 1s;
+    }
+    std::vector<std::string> stats;
+    std::ranges::copy_if(lines, std::back_inserter(stats),
+                         [](const std::string& l) { return l.starts_with("stats: "); });
+    ASSERT_EQ(stats.size(), 2U) << "at 60 s and 120 s";
+    EXPECT_NE(stats[0].find("3 requests"), std::string::npos) << stats[0];
+    EXPECT_NE(stats[1].find("0 requests"), std::string::npos) << "per interval: " << stats[1];
+    EXPECT_NE(stats[0].find("0 lobbies"), std::string::npos) << stats[0];
+}
+
 TEST_F(MatchmakerServerTest, HeartbeatsKeepLobbyAliveAndSilenceExpiresIt) {
     const auto id = create_lobby();
     for (int i = 0; i < 30; ++i) {

@@ -46,6 +46,7 @@ add_executable(p2p_tests
     client/options_test.cpp
     client/puncher_test.cpp
     client/relay_io_test.cpp
+    client/resilience_test.cpp
     client/state_sync_test.cpp)
 
 target_include_directories(p2p_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

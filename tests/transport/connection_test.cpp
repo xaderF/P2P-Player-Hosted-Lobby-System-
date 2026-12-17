@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <random>
+#include <utility>
 #include <vector>
 
 #include "support/memory_network.hpp"
@@ -139,6 +141,89 @@ TEST_F(ConnectionTest, DeadlineWhileConnectingIsTheNextHello) {
     EXPECT_EQ(a->next_deadline(), TimePoint::min());  // nothing sent yet: Hello is due now
     a->update(now);
     EXPECT_EQ(a->next_deadline(), now + ConnectionConfig{}.hello_interval);
+}
+
+/// Phase 8 soak: run past the 16-bit wrap of both packet seq and reliable
+/// message id, at 10% loss each way with 10 ms of latency, and check that
+/// nothing is lost, duplicated, reordered or left pending, the RTT
+/// estimate stays sane, and the connection never times out. At game rates
+/// a real session wraps seq in 30-60 minutes; here it takes seconds.
+TEST(ConnectionSoak, SurvivesSequenceAndMessageIdWraparound) {
+    TimePoint now{};
+    std::mt19937 rng{2026};
+    std::bernoulli_distribution lost{0.10};
+    // Packets in flight, delivered one step (10 ms) after they were sent.
+    std::vector<Packet> a_wire;
+    std::vector<Packet> b_wire;
+    Connection a{Address::loopback(2), ConnectionState::Connecting, {},
+                 [&](std::span<const std::byte> p) { a_wire.push_back(decode(p)); }, now, 77};
+    Connection b{Address::loopback(1), ConnectionState::Connected, {},
+                 [&](std::span<const std::byte> p) { b_wire.push_back(decode(p)); }, now, 77};
+
+    constexpr std::uint32_t kMessages = 70'000;  // > 65,536 message ids
+    std::uint32_t queued = 0;
+    std::uint32_t next_expected = 0;
+    std::uint64_t unreliable = 0;
+    const auto deliver = [&](std::vector<Packet>& wire, Connection& to) {
+        std::vector<Delivery> out;
+        for (const auto& p : std::exchange(wire, {})) {
+            if (!lost(rng)) {
+                to.on_packet(p.header, p.body, now, out);
+            }
+        }
+        return out;
+    };
+
+    for (int step = 0; step < 200'000 && next_expected < kMessages; ++step) {
+        // One reliable message and one unreliable each way a step: about
+        // the pattern of a busy room (chat/lobby events, inputs and
+        // snapshots), and enough packets to wrap both peers' seq.
+        for (int k = 0; k < 1 && queued < kMessages; ++k) {
+            std::array<std::byte, 4> payload{};
+            wire::BufferWriter w{payload};
+            w.write_u32(queued);
+            if (a.queue_reliable(kChat, w.written())) {
+                ++queued;
+            }
+        }
+        if (a.state() == ConnectionState::Connected) {
+            a.send_unreliable(kChat + 1, test::bytes_of("u"), now);
+            b.send_unreliable(kChat + 1, test::bytes_of("s"), now);
+        }
+        a.update(now);
+        b.update(now);
+        now += 10ms;
+        for (const auto& d : deliver(a_wire, b)) {
+            if (d.channel == Channel::Unreliable) {
+                ++unreliable;
+                continue;
+            }
+            wire::BufferReader r{d.payload};
+            ASSERT_EQ(r.read_u32(), next_expected) << "lost, duplicated or out of order";
+            ++next_expected;
+        }
+        deliver(b_wire, a);
+        ASSERT_NE(a.state(), ConnectionState::Closed) << "timed out at step " << step;
+        ASSERT_NE(b.state(), ConnectionState::Closed) << "timed out at step " << step;
+        ASSERT_LE(a.reliable_pending(), ConnectionConfig{}.max_reliable_queue);
+    }
+
+    EXPECT_EQ(next_expected, kMessages) << "every message delivered";
+    EXPECT_GT(a.stats().packets_sent, 65'536U) << "seq wrapped";
+    EXPECT_GT(b.stats().packets_sent, 65'536U) << "and the peer's seq too";
+    EXPECT_GT(unreliable, 0U);
+    // Drain: everything ends up acked.
+    for (int i = 0; i < 200 && a.reliable_pending() > 0; ++i) {
+        a.update(now);
+        b.update(now);
+        now += 10ms;
+        deliver(a_wire, b);
+        deliver(b_wire, a);
+    }
+    EXPECT_EQ(a.reliable_pending(), 0U);
+    // One step of latency each way, sampled at step boundaries: ~20 ms.
+    EXPECT_LT(a.rtt(), platform::Duration{60ms});
+    EXPECT_GT(a.stats().reliable_resent, 0U) << "the loss really happened";
 }
 
 TEST(ConnectionMemory, StaysSmall) {
