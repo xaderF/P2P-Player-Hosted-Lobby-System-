@@ -55,16 +55,22 @@ class MatchmakerNode {
                   [this](const platform::Address& to, const protocol::Message& m) {
                       protocol::send_raw(node_.endpoint(), to, m);
                   },
-                  [this](std::string_view line) { log_.emplace_back(line); }, 1234} {}
+                  [this](std::string_view line) { log_.emplace_back(line); }, 1234} {
+        // The same fast paths as the real matchmaker.
+        node_.endpoint().set_raw_handler([this](const platform::Address& from, std::uint8_t type,
+                                                std::span<const std::byte> payload) {
+            server_.handle(from, type, payload, now_);
+        });
+        server_.set_raw_send([this](const platform::Address& to, std::uint8_t type,
+                                    std::span<const std::byte> payload) {
+            node_.endpoint().send_raw(to, type, payload);
+        });
+    }
 
     void step(platform::TimePoint now) {
+        now_ = now;
         node_.endpoint().receive_all(now);
         node_.endpoint().update(now);
-        for (const auto& e : node_.endpoint().drain_events()) {
-            if (const auto* raw = std::get_if<transport::event::RawPacket>(&e)) {
-                server_.handle(raw->from, raw->type, raw->payload, now);
-            }
-        }
         server_.sweep(now);
     }
 
@@ -76,6 +82,7 @@ class MatchmakerNode {
     NetNode node_;
     matchmaker::MatchmakerServer server_;
     std::vector<std::string> log_;
+    platform::TimePoint now_{};
 };
 
 class ClientNode {

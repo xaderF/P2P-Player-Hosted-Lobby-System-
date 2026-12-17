@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <random>
 #include <span>
@@ -97,6 +98,14 @@ class Endpoint {
     /// Whether a Hello from an unknown peer opens a connection (on while hosting).
     void set_accept_incoming(bool accept) noexcept { config_.accept_incoming = accept; }
 
+    /// Hands connectionless packets to `handler` as they are read, instead
+    /// of queueing RawPacket events. The payload is a view into the receive
+    /// buffer, valid only during the call: no copy, no allocation. For the
+    /// matchmaker, whose every packet is connectionless.
+    using RawHandler = std::function<void(const platform::Address& from, std::uint8_t type,
+                                          std::span<const std::byte> payload)>;
+    void set_raw_handler(RawHandler handler) { raw_handler_ = std::move(handler); }
+
     /// Reads every waiting packet and dispatches it.
     void receive_all(platform::TimePoint now);
 
@@ -125,6 +134,7 @@ class Endpoint {
     EndpointConfig config_;
     std::unordered_map<platform::Address, std::unique_ptr<Connection>> connections_;
     std::vector<Event> events_;
+    RawHandler raw_handler_;
     std::vector<Delivery> deliveries_;  // scratch, reused across packets
     EndpointStats stats_;
     std::mt19937 rng_;

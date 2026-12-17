@@ -79,13 +79,21 @@ int run(std::uint16_t port) {
 
     const platform::SteadyClock clock;
     auto next_sweep = clock.now() + 1s;
+    platform::TimePoint now = clock.now();
+
+    // Every packet goes straight from the receive buffer to the server:
+    // no event queue, no copy.
+    endpoint.set_raw_handler([&server, &now](const platform::Address& from, std::uint8_t type,
+                                             std::span<const std::byte> payload) {
+        server.handle(from, type, payload, now);
+    });
 
     for (;;) {
         if (!poller.wait(500ms)) {
             std::cerr << "matchmaker: poll failed\n";
             return EXIT_FAILURE;
         }
-        const auto now = clock.now();
+        now = clock.now();
 
         if (poller.is_ready(signals->read_fd()) && signals->drain() != 0) {
             log("shutting down (" + std::to_string(server.lobbies().size()) + " lobbies open, " +
@@ -94,11 +102,6 @@ int run(std::uint16_t port) {
         }
 
         endpoint.receive_all(now);
-        for (const auto& event : endpoint.drain_events()) {
-            if (const auto* raw = std::get_if<transport::event::RawPacket>(&event)) {
-                server.handle(raw->from, raw->type, raw->payload, now);
-            }
-        }
 
         if (now >= next_sweep) {
             server.sweep(now);

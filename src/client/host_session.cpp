@@ -431,8 +431,14 @@ void HostSession::broadcast_state(platform::TimePoint now) {
 
 template <typename T>
 void HostSession::broadcast(const T& message, platform::TimePoint now) {
+    // Encode once, send the same bytes to everyone (a snapshot goes to
+    // every player 20 times a second).
+    const auto bytes = protocol::encode(protocol::Message{message});
+    if (!bytes) {
+        return;
+    }
     for (const auto& [addr, player] : players_) {
-        protocol::send(endpoint_, addr, message, now);
+        endpoint_.send(addr, T::kChannel, std::to_underlying(T::kType), *bytes, now);
     }
 }
 

@@ -141,6 +141,12 @@ TEST_F(ConnectionTest, DeadlineWhileConnectingIsTheNextHello) {
     EXPECT_EQ(a->next_deadline(), now + ConnectionConfig{}.hello_interval);
 }
 
+TEST(ConnectionMemory, StaysSmall) {
+    // The sent-packet history dominates; see kSentHistory. A host holds up
+    // to 8 of these, a busy relay-free matchmaker none.
+    EXPECT_LT(sizeof(Connection), 20U * 1024U);
+}
+
 TEST_F(ConnectionTest, IdleConnectedDeadlineIsTheHeartbeat) {
     connect();
     a->update(now);  // settle any pending ack

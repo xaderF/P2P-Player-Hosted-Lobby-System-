@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "protocol/codec.hpp"
+#include "support/memory_network.hpp"
 #include "wire/header.hpp"
 
 namespace p2p::matchmaker {
@@ -285,6 +286,36 @@ TEST_F(RelayTest, ForwardsBetweenIntroducedPeersInBothDirections) {
     EXPECT_EQ(out[1].second.peer, kHost);
     EXPECT_EQ(server.stats().relayed, 2U);
     EXPECT_EQ(server.relay_pairs(), 1U);
+}
+
+TEST_F(RelayTest, FastPathForwardsTheSameBytes) {
+    // With raw sending (as main() sets up), the forwarded envelope must be
+    // byte-for-byte what the typed path would have encoded.
+    std::vector<std::pair<Address, std::vector<std::byte>>> raw;
+    server.set_raw_send([&](const Address& to, std::uint8_t type, std::span<const std::byte> p) {
+        EXPECT_EQ(type, std::to_underlying(pr::MessageType::Relay));
+        raw.emplace_back(to, std::vector<std::byte>{p.begin(), p.end()});
+    });
+    introduce();
+    relay(kJoiner, kHost, 7);
+    ASSERT_EQ(raw.size(), 1U);
+    EXPECT_EQ(raw[0].first, kHost);
+    const auto expected = pr::encode(pr::RelayPacket{.peer = kJoiner, .packet = peer_packet(7)});
+    ASSERT_TRUE(expected.has_value());
+    EXPECT_EQ(raw[0].second, *expected);
+    EXPECT_TRUE(sent_of<pr::RelayPacket>().empty()) << "not also through the typed path";
+}
+
+TEST_F(RelayTest, MalformedRelayRequestsAreCountedNotForwarded) {
+    introduce();
+    // Too short for the peer address; port 0; an inner packet too small.
+    for (const auto& bad : {test::bytes({1, 2, 3}), test::bytes({203, 0, 113, 1, 0, 0}),
+                            test::bytes({203, 0, 113, 1, 0x9C, 0x40, 1})}) {
+        server.handle(kJoiner, std::to_underlying(pr::MessageType::Relay), bad, now);
+    }
+    EXPECT_EQ(server.stats().invalid, 3U);
+    EXPECT_EQ(server.stats().relayed, 0U);
+    EXPECT_TRUE(sent.empty());
 }
 
 TEST_F(RelayTest, RefusesPeersThatWereNeverIntroduced) {

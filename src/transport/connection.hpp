@@ -173,7 +173,13 @@ class Connection {
         bool acked = false;
     };
 
-    static constexpr std::size_t kSentHistory = 1024;
+    /// Sent packets remembered for acks. An ack only reaches 33 packets
+    /// back from the peer's newest, so a packet 256 sends old can only be
+    /// acked after ~256 losses in a row (5+ s at game rates: the connection
+    /// is timing out). Missing that ack just means a harmless resend.
+    /// Was 1024; each entry carries a bundle's message ids, so 256 keeps a
+    /// connection near 14 KB instead of 57 KB.
+    static constexpr std::size_t kSentHistory = 256;
     static constexpr int kDisconnectRepeats = 3;
 
     /// Sends one packet. `body` follows the header as is; `carried` lists

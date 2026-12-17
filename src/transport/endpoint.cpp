@@ -78,8 +78,12 @@ void Endpoint::receive_all(platform::TimePoint now) {
         const auto body = reader.read_remaining();
 
         if (header->has(wire::flag::kConnectionless)) {
-            events_.emplace_back(
-                event::RawPacket{got->from, header->type, {body.begin(), body.end()}});
+            if (raw_handler_) {
+                raw_handler_(got->from, header->type, body);
+            } else {
+                events_.emplace_back(
+                    event::RawPacket{got->from, header->type, {body.begin(), body.end()}});
+            }
             continue;
         }
 

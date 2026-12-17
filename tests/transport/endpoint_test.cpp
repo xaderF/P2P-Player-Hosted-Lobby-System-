@@ -298,6 +298,26 @@ TEST_F(EndpointTest, RawPacketsBypassConnections) {
     EXPECT_EQ(matchmaker.endpoint->connection_count(), 0U);
 }
 
+TEST_F(EndpointTest, RawHandlerSeesPacketsWithoutQueueingEvents) {
+    Peer matchmaker{net, host_addr, {}};
+    Peer client{net, client_addr, {}};
+    std::vector<std::pair<Address, std::string>> seen;
+    matchmaker.endpoint->set_raw_handler(
+        [&](const Address& from, std::uint8_t type, std::span<const std::byte> payload) {
+            EXPECT_EQ(type, kChat);
+            seen.emplace_back(from, test::string_of(payload));
+        });
+
+    client.endpoint->send_raw(host_addr, kChat, test::bytes_of("one"));
+    client.endpoint->send_raw(host_addr, kChat, test::bytes_of("two"));
+    run({&matchmaker, &client}, 10ms);
+
+    ASSERT_EQ(seen.size(), 2U);
+    EXPECT_EQ(seen[0], (std::pair{client_addr, std::string{"one"}}));
+    EXPECT_EQ(seen[1].second, "two");
+    EXPECT_TRUE(matchmaker.events_of<event::RawPacket>().empty());
+}
+
 TEST_F(EndpointTest, GarbageAndOversizePacketsAreCountedAndIgnored) {
     Peer host{net, host_addr, host_config()};
     net.deliver(client_addr, host_addr, test::bytes({1, 2, 3}));
