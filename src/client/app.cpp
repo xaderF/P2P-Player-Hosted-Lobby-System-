@@ -413,7 +413,8 @@ void App::cmd_stats() {
         const auto rtt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(conn->rtt());
         info("  " + name + " (" + path_to(addr) + "): rtt " + std::to_string(rtt_ms.count()) +
              " ms, packets " + std::to_string(s.packets_sent) + " out / " +
-             std::to_string(s.packets_received) + " in, resent " +
+             std::to_string(s.packets_received) + " in (" + std::to_string(s.bytes_sent / 1024) +
+             " / " + std::to_string(s.bytes_received / 1024) + " KiB), resent " +
              std::to_string(s.reliable_resent) + ", duplicates " +
              std::to_string(s.duplicates_dropped) + ", stale " + std::to_string(s.stale_dropped) +
              ", wrong salt " + std::to_string(s.wrong_salt));

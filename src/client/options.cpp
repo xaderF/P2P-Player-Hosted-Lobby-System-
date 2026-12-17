@@ -24,15 +24,15 @@ std::optional<T> parse_number(std::string_view text, T min, T max) {
 }  // namespace
 
 std::string usage() {
-    return "usage: peer_client --headless [options]\n"
+    return "usage: peer_client [--headless] [options]\n"
            "\n"
            "modes (pick at most one; default is the lobby browser):\n"
            "  --host                   host a lobby right away\n"
            "  --connect <ip:port>      join a host directly, without the matchmaker\n"
            "\n"
            "options:\n"
-           "  --headless               text mode: stdin for commands and chat (required until "
-           "Phase 6)\n"
+           "  --headless               text mode only, no window (builds without P2P_BUILD_UI "
+           "need it)\n"
            "  --matchmaker <ip:port>   matchmaker for /list, /create, /join\n"
            "  --name <name>            your display name (default: player)\n"
            "  --port <n>               local UDP port (default: 7777 with --host, else any)\n"

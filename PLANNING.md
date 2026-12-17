@@ -127,12 +127,12 @@ Matchmaker traffic is connectionless request/response. The client retries on tim
 | `MatchmakerClient` | `CREATE`/`LIST`/`JOIN`/`MM_HEARTBEAT` with retries and timeouts |
 | `Puncher` | Takes candidate addresses (public and private), sends `PUNCH` every 50 ms until one gets through or 3 s pass, and ends as `Direct(addr)` or `TimedOut` (fall back to the relay) |
 | `RelayIo` | A `PacketIo` decorator. For peers marked as relayed, it wraps outgoing packets in a `RELAY` envelope to the matchmaker and unwraps incoming ones, so `Endpoint` and `Connection` don't know a relay is involved |
-| `HostSession` | The authority. It owns the true `LobbyModel` and `WorldState`, validates every incoming command, runs the 20 Hz tick, and broadcasts `SNAPSHOT` and `LOBBY_STATE`. |
+| `HostSession` | The authority. It owns the roster (the `LobbyModel` from Phase 7) and the `WorldState`, validates every incoming command, steps the simulation at 60 Hz (at most 5 catch-up steps a pass), and broadcasts `SNAPSHOT` every 3rd tick (20 Hz). `LOBBY_STATE` arrives in Phase 7. |
 | `ClientSession` | Sends `INPUT` and commands, and applies `LOBBY_STATE` and snapshots to its local mirror |
 | `LobbyModel` | Roster (id, name, color, ready), `host_id`, chat log, privacy, and phase (`Waiting` or `Playing`) |
-| `Simulation` | The pure step function: moves squares and clamps them to the room's bounds |
-| `Interpolator` | Buffers snapshots and samples positions at `now − 100 ms` |
-| `ui/` | raylib screens: `BrowserScreen`, `CreateLobbyScreen`, `ConnectingScreen`, `RoomScreen`. Each draws from the models and returns `UiAction`s. |
+| `Simulation` (`src/game/`) | The pure step function: moves squares (diagonals normalized) and clamps them to the room. Built in Phase 6 |
+| `Interpolator` (`src/game/`) | Buffers up to 10 snapshots and draws the room on the host's tick timeline, `kInterpolationDelay` (150 ms, 9 ticks) behind the newest estimate. Render time never goes backwards; at the ends of the buffer it holds still. Built in Phase 6 |
+| `ui/` | raylib, only in builds with `P2P_BUILD_UI=ON`. Phase 6 has one window (`ui/window.cpp`: the room, the status bar, arrow keys/WASD); Phase 7 splits it into `BrowserScreen`, `CreateLobbyScreen`, `ConnectingScreen`, `RoomScreen`, each drawing from the models and returning `UiAction`s. |
 
 #### netlab (`src/netlab/`)
 | Type | Responsibility |
@@ -181,7 +181,7 @@ The order matters: handle incoming events *before* `endpoint.update()`, so repli
                                                                                          │ NAT
 [host]   socket ─► Endpoint ─► HostSession: store latest input for that player ◄──────────┘
          tick ─► Simulation::step ─► SNAPSHOT broadcast to every peer
-[client] SNAPSHOT ─► Interpolator buffer ─► RoomScreen draws positions 100 ms behind
+[client] SNAPSHOT ─► Interpolator buffer ─► RoomScreen draws positions 150 ms behind
 ```
 
 ### 2.6 Repo layout
@@ -196,9 +196,10 @@ The order matters: handle incoming events *before* `endpoint.update()`, so repli
 │   │                reliable_receiver, packet_io
 │   ├── protocol/    messages, codec, password, send
 │   ├── matchmaker/  main, matchmaker_server, lobby_registry, rate_limiter
+│   ├── game/        world (constants), simulation, interpolator
 │   ├── client/      main, app, options, matchmaker_client, puncher, relay_io,
-│   │                host_session, client_session, text
-│   │                (planned: lobby_model, simulation, interpolator, ui/)
+│   │                host_session, client_session, room_view, text,
+│   │                ui/window (raylib, P2P_BUILD_UI only); planned: lobby_model
 │   ├── netlab/      main (stub; planned: process, scenario)
 │   └── tools/       udp_echo (Phase 1 dev tool)
 ├── tests/           one test file per module, support/ (in-memory network,
@@ -208,7 +209,7 @@ The order matters: handle incoming events *before* `endpoint.update()`, so repli
 └── PLANNING.md
 ```
 
-CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, and `p2p_protocol`, plus the app-logic libraries `p2p_matchmaker_core` and `p2p_client_core` (so tests can run whole apps in-process). The executables `matchmaker`, `peer_client`, and `netlab` link against them. Library code never includes raylib.
+CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, `p2p_protocol`, and `p2p_game`, plus the app-logic libraries `p2p_matchmaker_core` and `p2p_client_core` (so tests can run whole apps in-process). The executables `matchmaker`, `peer_client`, and `netlab` link against them. Library code never includes raylib: only `peer_client` links it, and only when configured with `-DP2P_BUILD_UI=ON` (the `ui` preset), which downloads raylib 5.5 (hash-pinned). CI and the default presets never fetch it.
 
 ---
 
@@ -247,7 +248,7 @@ As a bonus, an off-path attacker who spoofs a player's source address can no lon
 - Reliable messages sit in a send queue until acked. Resend after `RTT * 1.5` (minimum 100 ms). There is no retry limit: a dead peer is caught by the 5 s timeout instead.
 - At most 32 reliable messages are in flight at once, which is about what one header's `ack` + `ack_bits` can acknowledge (33 packets).
 - The receiver dedupes reliable messages by message ID and delivers them in order for the lobby channel.
-- Movement inputs and snapshots are unreliable but sequenced: drop anything older than the newest seen. Today "newest seen" is one value per connection, shared by every unreliable type, so a newer packet of one type makes an older packet of another type stale. That's harmless while only one unreliable type flows each way, but Phase 6 should track it per message type.
+- Movement inputs and snapshots are unreliable but sequenced: drop anything older than the newest seen *of the same message type* (Phase 6; before that it was one value per connection, so an `INPUT` could make an older `SNAPSHOT` stale).
 - RTT is an exponentially smoothed average of ack round-trips, sampled only from the newest acked packet (older ones in the bitfield may have been acked late, which would inflate the estimate). Show it in the UI.
 
 ### Transport control packets (built in Phase 2)
@@ -407,19 +408,30 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 **Done when:** two machines on different networks chat with no port forwarding, the hotspot case either punches through or falls back to the relay, and the result is logged in `docs/`.
 
 ### Phase 6: Simulation and state sync
-- [ ] `LobbyModel`, `Simulation::step` (with unit tests), `HostSession` tick loop, `ClientSession` input sending
-- [ ] `SNAPSHOT` encoding (quantized `i16` positions) and the `Interpolator`
-- [ ] raylib `RoomScreen`: draws the squares and handles arrow-key input
-- [ ] Unreliable sequencing per message type, not per connection (§3, Reliability), with a test that interleaves `INPUT` and `SNAPSHOT`
-- [ ] Create `game/world.hpp` (room size, speed, quantization scale). `messages.hpp` already points to it for the `i16` position scale
-- [ ] Interpolate on the host's tick from `SNAPSHOT`, not on arrival time, so jitter doesn't show as stutter
-- [ ] Host validation of `INPUT`: drop packets with unknown button bits, and ignore input from players who aren't in the room
-- [ ] Headless `/stats` command: RTT, resends, duplicates and stale drops for each connection. It's cheap, it's useful while tuning, and it's the data source for the Phase 10 overlay
-- [ ] Write down the bandwidth budget: bytes per second for 4 players at 20 Hz in each direction, including headers and acks. Check it against the relay rate limit (300 packets/s per IP)
+- [x] `Simulation::step` (with unit tests), the `HostSession` tick loop (60 Hz fixed step, snapshots at 20 Hz), and `ClientSession` input sending (on change, and every 50 ms)
+- [x] `SNAPSHOT` encoding (quantized `i16` positions, 1/16 unit) and the `Interpolator`
+- [x] raylib window: draws the squares, labels and a status bar, and sends arrow-key/WASD input. Optional target (`P2P_BUILD_UI`, `cmake --preset ui`); `--headless` works in every build
+- [x] Unreliable sequencing per message type, not per connection (§3, Reliability), with a test that interleaves `INPUT` and `SNAPSHOT`
+- [x] Create `game/world.hpp` (room size, speed, tick rate, quantization scale, interpolation delay)
+- [x] Interpolate on the host's tick from `SNAPSHOT`, not on arrival time, so jitter doesn't show as stutter
+- [x] Host validation of `INPUT`: drop packets with unknown button bits, and ignore input from peers that aren't in the room (both tested)
+- [x] Headless `/stats` command: RTT, packets, bytes, resends, duplicates, stale drops and wrong-salt drops for each connection. Also `/move <u|d|l|r…|stop>` and `/where`, so headless clients can drive and check the simulation
+- [x] Bandwidth budget, measured by `StateSyncTest.BandwidthStaysWithinBudget` (4 players, all moving, IPv4+UDP headers included):
 
-**Done when:** four local clients move smoothly with `--simulate-lag 120 --simulate-loss 10`.
+  | Direction (per client) | Packets/s | Bytes/s |
+  |---|---|---|
+  | host → client (`SNAPSHOT`, 4 players: 16 + 5 + 4×5 = 41 B + 28 B IP/UDP) | 20 | ~1,380 |
+  | client → host (`INPUT` every 50 ms, plus acks) | 20 | ~900 |
+
+  A 4-player host uploads about 4.1 KB/s in all. Through the relay that's 60 packets/s from the host's IP, a fifth of the matchmaker's 300 packets/s per-IP relay budget.
+- [ ] **Moved to Phase 7:** `LobbyModel`. It only makes sense together with `LOBBY_STATE`, the roster UI and ready-up; Phase 6 keeps the roster in `HostSession`/`ClientSession`.
+
+**Done when:** four local clients move smoothly with `--simulate-lag 120 --simulate-loss 10`. ✅ Simulated by `StateSyncTest.MovementIsSmoothOnABadNetwork`, run on 40 NetSim seeds while tuning; checked by hand with one window and headless clients.
+
+**Finding:** the planned 100 ms interpolation delay (two snapshot intervals) wasn't enough. With every node at 10% loss, a snapshot crosses two lossy hops (about 19% loss), and two lost in a row froze squares for three frames and then made them jump. Raised to 150 ms (three intervals): the smoothness test went from 5/40 seeds passing to 39/40. The remaining hitch, three lost in a row, is about one per 8 s of movement and is allowed once per 2 s window.
 
 ### Phase 7: Lobby features and full UI
+- [ ] `LobbyModel` (moved from Phase 6): roster with id, name, color, ready; host id; chat log; privacy; phase
 - [ ] `BrowserScreen` with search, and `CreateLobbyScreen` with name, max players, and password
 - [ ] Room UI: chat panel, ready toggle, and host-only controls (kick, privacy toggle, start/reset)
 - [ ] Host-side validation: ignore commands from non-hosts and impossible inputs
@@ -542,3 +554,7 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-16 | The host probes each joiner too, but only the joiner chooses the path | The host's outgoing probes are what open its NAT; letting one side decide avoids the two sides picking different paths |
 | 2026-12-16 | `RelayIo` sits above `NetSim` in the client stack | Relayed traffic gets the simulated loss and lag too, so `--simulate-*` tests the relay path |
 | 2026-12-16 | NAT behavior is modeled in `MemoryNetwork` (cone and symmetric, no hairpin) | Punching and relay fallback run in CI in milliseconds; real routers stay a manual test |
+| 2026-12-16 | Interpolation delay 150 ms, not 100 ms | Measured: 100 ms stalled and jumped on two lost snapshots in a row, which at 10% loss per hop happens every few seconds. 150 ms covers two (§4, Phase 6 finding) |
+| 2026-12-16 | Simulate at 60 Hz, snapshot at 20 Hz | Movement stays fine-grained on the host while snapshots stay at ~1.4 KB/s per client |
+| 2026-12-16 | raylib is an opt-in build (`P2P_BUILD_UI`), confined to `ui/window.cpp` | CI and headless use never download or compile it; every test runs without a display |
+| 2026-12-16 | `LobbyModel` moved to Phase 7 | It belongs with `LOBBY_STATE` and the roster UI; building it alone in Phase 6 would have been guesswork |

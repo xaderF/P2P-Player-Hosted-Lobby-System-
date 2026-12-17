@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iostream>
 
 #include "game/world.hpp"
 #include "protocol/send.hpp"
@@ -132,8 +133,7 @@ TEST_F(StateSyncTest, ClientsConvergeOnTheHostsPositions) {
 /// The Phase 6 exit criterion, simulated: four players move smoothly with
 /// --simulate-lag 120 --simulate-loss 10.
 TEST_F(StateSyncTest, MovementIsSmoothOnABadNetwork) {
-    start(transport::NetSimConfig{
-        .loss = 0.10, .latency = 120ms, .jitter = 0ms, .seed = seed()});
+    start(transport::NetSimConfig{.loss = 0.10, .latency = 120ms, .jitter = 0ms, .seed = seed()});
     // Join order under loss decides spawn corners, so send bob towards
     // whichever side of the room has more space.
     const float dir = truth("bob").x > game::kRoomWidth / 2 ? -1.0F : 1.0F;
@@ -175,6 +175,46 @@ TEST_F(StateSyncTest, MovementIsSmoothOnABadNetwork) {
     EXPECT_LE(frozen, frames / 10) << "visible stalls";
 }
 
+/// The bandwidth budget in PLANNING.md (Phase 6), measured: four players,
+/// all moving, for 10 s on a clean network.
+TEST_F(StateSyncTest, BandwidthStaysWithinBudget) {
+    start();
+    for (auto* c : players) {
+        move(*c, "u");
+    }
+    alice->app().handle_line("/move d", world.now());
+    const auto before = alice->endpoint().connection(kBob)->stats();
+    world.run(10s);
+    const auto after = alice->endpoint().connection(kBob)->stats();
+
+    constexpr double kSeconds = 10.0;
+    constexpr double kIpUdp = 28.0;  // IPv4 + UDP headers per packet
+    const auto rate = [&](std::uint64_t bytes, std::uint64_t packets) {
+        return (static_cast<double>(bytes) + kIpUdp * static_cast<double>(packets)) / kSeconds;
+    };
+    const double down_pps =
+        static_cast<double>(after.packets_sent - before.packets_sent) / kSeconds;
+    const double up_pps =
+        static_cast<double>(after.packets_received - before.packets_received) / kSeconds;
+    const double down =
+        rate(after.bytes_sent - before.bytes_sent, after.packets_sent - before.packets_sent);
+    const double up = rate(after.bytes_received - before.bytes_received,
+                           after.packets_received - before.packets_received);
+    RecordProperty("host_to_client_bytes_per_s", std::to_string(static_cast<int>(down)));
+    RecordProperty("client_to_host_bytes_per_s", std::to_string(static_cast<int>(up)));
+    std::cout << "budget: host->client " << down << " B/s (" << down_pps << " pkt/s), client->host "
+              << up << " B/s (" << up_pps << " pkt/s)\n";
+
+    // 20 snapshots/s; inputs every 50 ms. Allow some keepalives/acks.
+    EXPECT_NEAR(down_pps, 20.0, 2.0);
+    EXPECT_LE(up_pps, 22.0);
+    EXPECT_LT(down, 1600.0);  // < 1.6 KB/s per client
+    EXPECT_LT(up, 1200.0);
+    // Through the relay, a 4-player lobby's host sends 3 * 20 = 60 pkt/s:
+    // well inside the matchmaker's 300 pkt/s per-IP relay budget.
+    EXPECT_LT(3.0 * down_pps, 300.0);
+}
+
 TEST_F(StateSyncTest, InputWithUnknownButtonsIsIgnored) {
     start();
     const float x = truth("bob").x;
@@ -186,6 +226,34 @@ TEST_F(StateSyncTest, InputWithUnknownButtonsIsIgnored) {
     world.run(500ms);
     EXPECT_FLOAT_EQ(truth("bob").x, x);
     EXPECT_FLOAT_EQ(truth("bob").y, y);
+}
+
+TEST_F(StateSyncTest, InputFromAPeerOutsideTheRoomIsIgnored) {
+    start();
+    // Eve completes the transport handshake but never asks to join.
+    constexpr Address kEve = Address::from_octets(10, 0, 0, 9, 50009);
+    auto& eve = world.add_raw(kEve);
+    eve.endpoint().connect(kAlice, world.now());
+    ASSERT_TRUE(world.run_until(
+        [&] {
+            return eve.endpoint().connection(kAlice) != nullptr &&
+                   eve.endpoint().connection(kAlice)->state() ==
+                       transport::ConnectionState::Connected;
+        },
+        2s));
+    const auto before = alice->app().room_view(world.now());
+    const std::array<std::byte, 1> left{std::byte{protocol::button::kLeft}};
+    for (int i = 0; i < 10; ++i) {
+        eve.endpoint().send(kAlice, transport::Channel::Unreliable,
+                            std::to_underlying(protocol::MessageType::PlayerInput), left,
+                            world.now());
+        world.run(50ms);
+    }
+    const auto after = alice->app().room_view(world.now());
+    ASSERT_EQ(after.size(), before.size());
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        EXPECT_FLOAT_EQ(after[i].x, before[i].x) << after[i].name;
+    }
 }
 
 TEST_F(StateSyncTest, LeavingRemovesTheSquare) {

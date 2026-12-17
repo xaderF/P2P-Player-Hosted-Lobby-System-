@@ -88,6 +88,7 @@ void Connection::on_packet(const wire::PacketHeader& header, std::span<const std
     }
 
     ++stats_.packets_received;
+    stats_.bytes_received += wire::kHeaderSize + body.size();
     last_heard_ = now;
     received_.record(header.seq);
 
@@ -253,6 +254,7 @@ void Connection::send_packet(std::uint8_t type, std::uint8_t flags,
     last_sent_ = now;
     ack_pending_ = false;
     ++stats_.packets_sent;
+    stats_.bytes_sent += writer.written().size();
 
     send_(writer.written());
 }

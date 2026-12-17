@@ -59,6 +59,9 @@ struct ConnectionConfig {
 struct ConnectionStats {
     std::uint64_t packets_sent = 0;
     std::uint64_t packets_received = 0;
+    /// UDP payload bytes (our header + body). Add 28 per packet for IPv4+UDP.
+    std::uint64_t bytes_sent = 0;
+    std::uint64_t bytes_received = 0;
     std::uint64_t reliable_sent = 0;    ///< First transmissions.
     std::uint64_t reliable_resent = 0;  ///< Retransmissions.
     std::uint64_t reliable_acked = 0;

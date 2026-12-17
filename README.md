@@ -1,6 +1,6 @@
 # P2P Player-Hosted Lobby System
 
-> 🚧 **Under construction.** This README describes the planned scope; ticked boxes are built and tested. Today: reliable UDP, a matchmaker with lobbies, a headless text client that chats over direct or matchmaker-introduced connections, and NAT hole punching with a relay fallback (see [Building and running](#building-and-running)). The graphical client is next. Progress and design notes live in [`PLANNING.md`](PLANNING.md).
+> 🚧 **Under construction.** This README describes the planned scope; ticked boxes are built and tested. Today: reliable UDP, a matchmaker with lobbies, a headless text client that chats over direct or matchmaker-introduced connections, NAT hole punching with a relay fallback, and a host-simulated room of moving squares with snapshot interpolation, shown in an optional raylib window (see [Building and running](#building-and-running)). Lobby features and the full UI are next. Progress and design notes live in [`PLANNING.md`](PLANNING.md).
 
 A from-scratch peer-to-peer multiplayer lobby system written in **C++23 on raw BSD sockets**. No game engine, no networking library: just UDP, a small binary protocol, and a lightweight matchmaking server that helps two players on different home networks find each other and connect directly.
 
@@ -130,7 +130,12 @@ To see the wire format working, run the Phase 1 dev tool in two terminals:
 
 ### Headless mode (works now)
 
-The graphical client arrives in Phase 6. Until then `peer_client --headless` is a text client: lines you type are chat, and commands start with `/`.
+`peer_client --headless` is a text client: lines you type are chat, and commands start with `/` (`/move l`, `/move stop`, `/where` and `/stats` drive and inspect the room). To get the window, build the `ui` preset, which downloads raylib, and run without `--headless`: the room appears in a window (arrow keys or WASD to move) while chat and lobby commands stay in the terminal until Phase 7.
+
+```bash
+cmake --preset ui && cmake --build --preset ui
+./build/ui/src/client/peer_client --host --name alice
+```
 
 **Direct connection** (no matchmaker), in two terminals:
 

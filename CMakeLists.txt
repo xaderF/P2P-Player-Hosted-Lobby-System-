@@ -11,6 +11,8 @@ project(p2p_lobby
 option(P2P_BUILD_TESTS          "Build unit and smoke tests"                  ON)
 option(P2P_WARNINGS_AS_ERRORS   "Treat compiler warnings as errors"           ON)
 option(P2P_ENABLE_SANITIZERS    "Build with AddressSanitizer + UBSan (Debug)" ON)
+# Off by default so CI and headless work never download or build raylib.
+option(P2P_BUILD_UI             "Build the raylib window for peer_client"     OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)

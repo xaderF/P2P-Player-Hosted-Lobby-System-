@@ -67,13 +67,12 @@ std::vector<DrawnPlayer> Interpolator::sample(platform::TimePoint now) {
     } else {
         a = &*std::prev(after);
         b = &*after;
-        t = (render_tick_ - static_cast<double>(a->tick)) /
-            static_cast<double>(b->tick - a->tick);
+        t = (render_tick_ - static_cast<double>(a->tick)) / static_cast<double>(b->tick - a->tick);
     }
 
     for (const auto& pb : b->players) {
-        const auto pa = std::ranges::find(a->players, pb.player_id,
-                                          &protocol::SnapshotPlayer::player_id);
+        const auto pa =
+            std::ranges::find(a->players, pb.player_id, &protocol::SnapshotPlayer::player_id);
         const float xb = dequantize(pb.x);
         const float yb = dequantize(pb.y);
         if (pa == a->players.end()) {

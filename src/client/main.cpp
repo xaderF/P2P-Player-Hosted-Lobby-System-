@@ -1,5 +1,6 @@
-// peer_client: the player app. Headless (text) mode for now; the raylib UI
-// arrives in Phase 6.
+// peer_client: the player app. --headless is the text client; without it,
+// builds configured with P2P_BUILD_UI open a raylib window showing the room
+// (commands and chat still go through the terminal until Phase 7).
 //
 //   peer_client --headless --host --name alice
 //   peer_client --headless --connect 127.0.0.1:7777 --name bob
@@ -18,6 +19,9 @@
 #include "client/app.hpp"
 #include "client/options.hpp"
 #include "client/relay_io.hpp"
+#ifdef P2P_WITH_UI
+#include "client/ui/window.hpp"
+#endif
 #include "p2p/version.hpp"
 #include "platform/clock.hpp"
 #include "platform/line_reader.hpp"
@@ -48,6 +52,29 @@ void print(const client::LogLine& line) {
     }
     std::cout << std::endl;  // flush every line: output is often piped
 }
+
+#ifdef P2P_WITH_UI
+/// The window's status bar: who we are, where we are, how the link is.
+client::ui::Status status_of(client::App& app, const transport::Endpoint& endpoint,
+                             const std::string& name) {
+    client::ui::Status s{.title = name, .detail = {}, .in_room = app.in_room()};
+    if (const auto* host = app.host_session()) {
+        s.title += " - hosting, " + std::to_string(host->player_count()) + " in the room";
+        s.detail = "you are the host";
+    } else if (const auto* client = app.client_session()) {
+        s.title += app.in_room() ? " - in the room" : " - connecting...";
+        if (const auto* conn = endpoint.connection(client->host())) {
+            const auto rtt =
+                std::chrono::duration_cast<std::chrono::milliseconds>(conn->rtt()).count();
+            s.detail = "rtt " + std::to_string(rtt) + " ms";
+        }
+    } else {
+        s.title += app.state() == client::App::State::Punching ? " - punching through..."
+                                                               : " - lobby browser";
+    }
+    return s;
+}
+#endif
 
 int run(const client::Options& options) {
     const std::uint16_t port = options.port.value_or(options.host ? client::kDefaultHostPort : 0);
@@ -125,21 +152,20 @@ int run(const client::Options& options) {
     poller.add(signals->read_fd());
     poller.add(input.fd());
 
-    while (!app.finished()) {
-        // Sleep until a packet or keystroke arrives, or the transport next
-        // has timed work (a resend, heartbeat, timeout or simulated delay).
-        // App timers (matchmaker retries, join deadlines) are coarse, so a
-        // 100 ms cap covers them.
-        if (!poller.wait(client::poll_timeout(endpoint.next_deadline(), clock.now()))) {
+    const bool gui = !options.headless;
+
+    // One pass of the loop body, shared by both modes. Returns false to stop.
+    auto pump = [&](std::chrono::milliseconds wait) {
+        if (!poller.wait(wait)) {
             std::cerr << "peer_client: poll failed\n";
-            return EXIT_FAILURE;
+            return false;
         }
         const auto now = clock.now();
 
         if (poller.is_ready(signals->read_fd()) && signals->drain() != 0) {
             print({client::LogLine::Kind::Info, "interrupted; leaving"});
             app.shutdown(now);
-            break;
+            return false;
         }
 
         // Handle everything first and send last (PLANNING.md §2.4), so
@@ -155,7 +181,9 @@ int run(const client::Options& options) {
             }
             if (input.eof()) {
                 poller.remove(input.fd());
-                app.shutdown(now);  // end of input, like Ctrl+D in a shell
+                if (!gui) {
+                    app.shutdown(now);  // end of input, like Ctrl+D in a shell
+                }
             }
         }
 
@@ -164,6 +192,34 @@ int run(const client::Options& options) {
         // update() may have found timeouts: report them now, not next pass.
         for (const auto& event : endpoint.drain_events()) {
             app.on_event(event, now);
+        }
+        return !app.finished();
+    };
+
+    if (gui) {
+#ifdef P2P_WITH_UI
+        // raylib paces frames (60 fps), so poll without blocking.
+        client::ui::open_window("peer_client - " + options.name);
+        std::uint8_t held = 0;
+        while (!client::ui::close_requested() && pump(0ms)) {
+            const auto now = clock.now();
+            if (const auto buttons = client::ui::held_buttons(); buttons != held) {
+                held = buttons;
+                app.set_buttons(held, now);
+            }
+            client::ui::draw_frame(app.room_view(now), status_of(app, endpoint, options.name));
+        }
+        if (!app.finished()) {
+            app.shutdown(clock.now());  // window closed
+        }
+        client::ui::close_window();
+#endif
+    } else {
+        // Sleep until a packet or keystroke arrives, or the transport next
+        // has timed work (a resend, heartbeat, timeout or simulated delay).
+        // App timers (matchmaker retries, join deadlines) are coarse, so a
+        // 100 ms cap covers them.
+        while (pump(client::poll_timeout(endpoint.next_deadline(), clock.now()))) {
         }
     }
 
@@ -191,10 +247,12 @@ int main(int argc, char** argv) {
         std::cout << "peer_client " << p2p::kVersion << "\n";
         return EXIT_SUCCESS;
     }
+#ifndef P2P_WITH_UI
     if (!options->headless) {
-        std::cerr
-            << "peer_client: the graphical UI arrives in Phase 6; run with --headless for now\n";
+        std::cerr << "peer_client: this build has no window (configure with -DP2P_BUILD_UI=ON, "
+                     "e.g. cmake --preset ui); run with --headless for now\n";
         return 2;
     }
+#endif
     return run(*options);
 }
