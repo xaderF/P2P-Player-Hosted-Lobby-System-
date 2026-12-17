@@ -71,6 +71,25 @@ class ConnectionTest : public ::testing::Test {
             packets, [type](const Packet& p) { return p.header.type == type; }));
     }
 
+    /// Messages of `type` sent, alone or inside bundles.
+    static std::size_t count_messages(const std::vector<Packet>& packets, std::uint8_t type) {
+        std::size_t n = 0;
+        for (const auto& p : packets) {
+            if (p.header.type == type) {
+                ++n;
+            } else if (p.header.type == std::to_underlying(ControlType::Bundle)) {
+                wire::BufferReader r{p.body};
+                while (r.remaining() > 0) {
+                    const auto t = r.read_u8();
+                    r.read_u16();
+                    r.read_bytes(r.read_u16());
+                    n += r.ok() && t == type ? 1 : 0;
+                }
+            }
+        }
+        return n;
+    }
+
     TimePoint now{};
     std::vector<Packet> a_out;
     std::vector<Packet> b_out;
@@ -408,7 +427,7 @@ TEST_F(ConnectionTest, InFlightReliableMessagesAreCapped) {
         a->queue_reliable(kChat, {});
     }
     a->update(now);
-    EXPECT_EQ(count_type(a_out, kChat), ConnectionConfig{}.max_reliable_in_flight);
+    EXPECT_EQ(count_messages(a_out, kChat), ConnectionConfig{}.max_reliable_in_flight);
 
     // Acking the first batch opens the window for the next.
     flush(a_out, *b);
@@ -416,7 +435,117 @@ TEST_F(ConnectionTest, InFlightReliableMessagesAreCapped) {
     flush(b_out, *a);
     EXPECT_EQ(a->reliable_pending(), 68U);
     a->update(now);
-    EXPECT_EQ(count_type(a_out, kChat), 32U);
+    EXPECT_EQ(count_messages(a_out, kChat), 32U);
+}
+
+TEST_F(ConnectionTest, MessagesDueTogetherShareAPacket) {
+    connect();
+    a->update(now);
+    flush(a_out, *b);
+    for (const auto* text : {"one", "two", "three"}) {
+        a->queue_reliable(kChat, test::bytes_of(text));
+    }
+    a->update(now);
+    ASSERT_EQ(a_out.size(), 1U) << "one packet for all three";
+    EXPECT_EQ(a_out[0].header.type, std::to_underlying(ControlType::Bundle));
+    EXPECT_TRUE(a_out[0].header.has(wire::flag::kReliable));
+    EXPECT_EQ(a->stats().bundles_sent, 1U);
+    EXPECT_EQ(a->stats().messages_bundled, 3U);
+
+    const auto got = flush(a_out, *b);
+    ASSERT_EQ(got.size(), 3U);
+    EXPECT_EQ(test::string_of(got[0].payload), "one");
+    EXPECT_EQ(test::string_of(got[1].payload), "two");
+    EXPECT_EQ(test::string_of(got[2].payload), "three");
+
+    // One ack covers the whole bundle.
+    b->update(now);
+    flush(b_out, *a);
+    EXPECT_EQ(a->reliable_pending(), 0U);
+}
+
+TEST_F(ConnectionTest, ALoneMessageKeepsThePlainFormat) {
+    connect();
+    a->update(now);
+    flush(a_out, *b);
+    a->queue_reliable(kChat, test::bytes_of("solo"));
+    a->update(now);
+    ASSERT_EQ(count_type(a_out, kChat), 1U);
+    EXPECT_EQ(a->stats().bundles_sent, 0U);
+}
+
+TEST_F(ConnectionTest, BundlesSplitToFitThePacketSize) {
+    connect();
+    a->update(now);
+    flush(a_out, *b);
+    // Three maximum-size messages: no two fit in one packet.
+    const std::vector<std::byte> big(kMaxPayloadSize, std::byte{'x'});
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(a->queue_reliable(kChat, big));
+    }
+    // And 40 small ones: at most kMaxBundleMessages per bundle.
+    for (int i = 0; i < 29; ++i) {
+        a->queue_reliable(kChat, test::bytes_of("s"));
+    }
+    a->update(now);
+    for (const auto& p : a_out) {
+        EXPECT_LE(wire::kHeaderSize + p.body.size(), kMaxConnectionPacketSize);
+    }
+    EXPECT_EQ(count_messages(a_out, kChat), 32U);
+    const auto got = flush(a_out, *b);
+    ASSERT_EQ(got.size(), 32U);
+    EXPECT_EQ(got[0].payload.size(), kMaxPayloadSize);
+    EXPECT_EQ(got[2].payload.size(), kMaxPayloadSize);
+    EXPECT_EQ(test::string_of(got[3].payload), "s");
+}
+
+TEST_F(ConnectionTest, ResentMessagesAreBundledToo) {
+    connect();
+    a->update(now);
+    flush(a_out, *b);
+    for (const auto* text : {"one", "two"}) {
+        a->queue_reliable(kChat, test::bytes_of(text));
+    }
+    a->update(now);
+    a_out.clear();  // the bundle is lost
+    now += 200ms;
+    a->update(now);
+    ASSERT_EQ(a_out.size(), 1U) << "both resent in one packet";
+    EXPECT_EQ(a->stats().reliable_resent, 2U);
+    EXPECT_EQ(flush(a_out, *b).size(), 2U);
+}
+
+TEST_F(ConnectionTest, MalformedBundleDeliversOnlyTheGoodEntries) {
+    connect();
+    std::array<std::byte, 64> buf{};
+    wire::BufferWriter w{buf};
+    w.write_u8(kChat);  // a good entry
+    w.write_u16(0);
+    w.write_u16(2);
+    w.write_bytes(test::bytes_of("ok"));
+    w.write_u8(kChat);  // claims 50 bytes, has 1
+    w.write_u16(1);
+    w.write_u16(50);
+    w.write_u8(0);
+    wire::PacketHeader h{.type = std::to_underlying(ControlType::Bundle),
+                         .flags = wire::flag::kReliable,
+                         .seq = 100};
+    std::vector<Delivery> out;
+    b->on_packet(h, w.written(), now, out);
+    ASSERT_EQ(out.size(), 1U);
+    EXPECT_EQ(test::string_of(out[0].payload), "ok");
+
+    // A control type inside a bundle is refused too.
+    std::array<std::byte, 8> bad{};
+    wire::BufferWriter bw{bad};
+    bw.write_u8(std::to_underlying(ControlType::Disconnect));
+    bw.write_u16(1);
+    bw.write_u16(0);
+    h.seq = 101;
+    out.clear();
+    b->on_packet(h, bw.written(), now, out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(b->state(), ConnectionState::Connected);
 }
 
 // --- unreliable channel ---------------------------------------------------------

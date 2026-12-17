@@ -412,7 +412,9 @@ TEST_F(EndpointTest, ThousandReliableMessagesSurviveLossyReorderingNetwork) {
     }
 
     // The network really was hostile, and the connection survived it.
-    EXPECT_GT(host.netsim->stats().dropped + client.netsim->stats().dropped, 300U);
+    const auto dropped = host.netsim->stats().dropped + client.netsim->stats().dropped;
+    const auto delivered = host.netsim->stats().delivered + client.netsim->stats().delivered;
+    EXPECT_GT(static_cast<double>(dropped) / static_cast<double>(dropped + delivered), 0.2);
     EXPECT_GT(host.netsim->stats().duplicated + client.netsim->stats().duplicated, 0U);
     const auto* conn = client.endpoint->connection(host_addr);
     ASSERT_NE(conn, nullptr);
