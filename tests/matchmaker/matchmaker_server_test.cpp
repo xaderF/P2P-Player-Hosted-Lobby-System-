@@ -109,9 +109,23 @@ TEST_F(MatchmakerServerTest, JoinIntroducesBothPeersToEachOther) {
     request(kJoiner, pr::JoinLobby{.request_id = 9, .lobby_id = id, .private_address = kJoinerLan});
 
     const auto intros = sent_of<pr::Introduce>();
-    ASSERT_EQ(intros.size(), 2U);
-    const auto& to_joiner = intros[0].first == kJoiner ? intros[0].second : intros[1].second;
-    const auto& to_host = intros[0].first == kHost ? intros[0].second : intros[1].second;
+    // One for the joiner (it retries JOIN if that's lost), several for the
+    // host (nobody retries those for it).
+    const auto count_to = [&](const Address& to) {
+        return std::ranges::count_if(intros, [&](const auto& i) { return i.first == to; });
+    };
+    ASSERT_EQ(count_to(kJoiner), 1);
+    ASSERT_EQ(count_to(kHost), MatchmakerServer::kHostIntroduceCopies);
+    ASSERT_GT(MatchmakerServer::kHostIntroduceCopies, 1);
+    const auto& to_joiner =
+        std::ranges::find_if(intros, [](const auto& i) { return i.first == kJoiner; })->second;
+    const auto& to_host =
+        std::ranges::find_if(intros, [](const auto& i) { return i.first == kHost; })->second;
+    for (const auto& [to, intro] : intros) {
+        if (to == kHost) {
+            EXPECT_EQ(intro, to_host) << "the copies are identical";
+        }
+    }
 
     EXPECT_TRUE(to_joiner.peer_is_host);
     EXPECT_EQ(to_joiner.request_id, 9);
@@ -168,7 +182,8 @@ TEST_F(MatchmakerServerTest, UnlistedLobbiesAreHiddenButJoinable) {
     sent.clear();
 
     request(kJoiner, pr::JoinLobby{.request_id = 8, .lobby_id = id});
-    EXPECT_EQ(sent_of<pr::Introduce>().size(), 2U) << "an invite by id still works";
+    EXPECT_EQ(sent_of<pr::Introduce>().size(), 1U + MatchmakerServer::kHostIntroduceCopies)
+        << "an invite by id still works";
     sent.clear();
 
     request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 2, .unlisted = false});

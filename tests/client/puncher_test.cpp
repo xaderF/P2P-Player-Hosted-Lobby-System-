@@ -73,18 +73,35 @@ TEST_F(PuncherTest, NoUsableCandidatesMeansStraightToRelay) {
     EXPECT_EQ(p.status(), Puncher::Status::TimedOut);
 }
 
-TEST_F(PuncherTest, AProbeFromTheirSideMeansDirectAndIsAnswered) {
+TEST_F(PuncherTest, AProbeFromTheirSideIsAnsweredButIsNotYetDirect) {
     Puncher p{endpoint, kLobby, {kPeerPublic, kPeerLan}, now};
     p.tick(now);
     probes_at(kPeerLan);
 
     EXPECT_TRUE(p.on_punch(kPeerLan, protocol::Punch{.lobby_id = kLobby, .reply = false}));
-    EXPECT_EQ(p.status(), Puncher::Status::Direct);
-    EXPECT_EQ(p.direct(), kPeerLan);
-    // They learn that we can reach them too.
+    // They learn that they can reach us...
     const auto replies = probes_at(kPeerLan);
     ASSERT_EQ(replies.size(), 1U);
     EXPECT_TRUE(replies[0].second.reply);
+    // ...but nothing proves our packets reach them yet: keep punching.
+    EXPECT_EQ(p.status(), Puncher::Status::Punching);
+    EXPECT_FALSE(p.direct());
+
+    // Their reply to one of our probes does.
+    EXPECT_TRUE(p.on_punch(kPeerLan, protocol::Punch{.lobby_id = kLobby, .reply = true}));
+    EXPECT_EQ(p.status(), Puncher::Status::Direct);
+    EXPECT_EQ(p.direct(), kPeerLan);
+}
+
+TEST_F(PuncherTest, ProbesAloneTimeOut) {
+    // One-way path: their probes arrive, but our replies never come back.
+    Puncher p{endpoint, kLobby, {kPeerPublic}, now};
+    for (auto t = now; t < now + 3s; t += 50ms) {
+        p.tick(t);
+        p.on_punch(kPeerPublic, protocol::Punch{.lobby_id = kLobby, .reply = false});
+    }
+    p.tick(now + 3s);
+    EXPECT_EQ(p.status(), Puncher::Status::TimedOut);
 }
 
 TEST_F(PuncherTest, AReplyMeansDirectAndIsNotAnsweredAgain) {

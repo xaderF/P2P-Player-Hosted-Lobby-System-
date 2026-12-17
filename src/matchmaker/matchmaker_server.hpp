@@ -63,6 +63,9 @@ class MatchmakerServer {
     [[nodiscard]] const MatchmakerStats& stats() const noexcept { return stats_; }
     [[nodiscard]] std::size_t relay_pairs() const noexcept { return relay_pairs_.size(); }
 
+    /// Copies of INTRODUCE sent to the host per join (see on(JoinLobby)).
+    static constexpr int kHostIntroduceCopies = 3;
+
   private:
     void on(const platform::Address& from, const protocol::CreateLobby& m, platform::TimePoint now);
     void on(const platform::Address& from, const protocol::ListLobbies& m);

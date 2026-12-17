@@ -160,7 +160,7 @@ class App {
 
     void on_punch(const transport::event::RawPacket& raw);
     void tick_punchers(platform::TimePoint now);
-    void connect_relayed(platform::TimePoint now);
+    void connect_relayed(platform::TimePoint now, std::string_view why);
     void forget_join();
 
     void start_hosting(std::uint32_t password_hash);
@@ -204,6 +204,9 @@ class App {
     /// Kept while in the room so late probes from the host are answered.
     std::optional<platform::Address> join_host_;
     std::optional<Puncher> join_puncher_;
+    /// Joiner: connecting directly after a successful punch. If that
+    /// connect times out, try once more through the relay.
+    bool retry_via_relay_ = false;
 
     /// Host: one puncher per introduced joiner (by its public address),
     /// kept a little past its timeout so the joiner's probes get answers.

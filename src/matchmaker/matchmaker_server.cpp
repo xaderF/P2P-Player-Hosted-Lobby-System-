@@ -150,13 +150,20 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::JoinLob
                     .peer_public = lobby->host_public,
                     .peer_private = lobby->host_private,
                 });
-    send_(lobby->host_public, protocol::Introduce{
-                                  .request_id = 0,
-                                  .lobby_id = lobby->id,
-                                  .peer_is_host = false,
-                                  .peer_public = from,
-                                  .peer_private = m.private_address,
-                              });
+    // The joiner retries JOIN if its copy is lost, but nobody retries the
+    // host's: without it the host never probes, its router drops the
+    // joiner's probes, and one lost packet forces the relay. Send a few
+    // copies; the host treats repeats as the same introduction.
+    const protocol::Introduce to_host{
+        .request_id = 0,
+        .lobby_id = lobby->id,
+        .peer_is_host = false,
+        .peer_public = from,
+        .peer_private = m.private_address,
+    };
+    for (int i = 0; i < kHostIntroduceCopies; ++i) {
+        send_(lobby->host_public, to_host);
+    }
     log(from.to_string() + " joining lobby " + std::to_string(lobby->id) + " '" + lobby->name +
         "'");
     // If hole punching fails, these two may relay through us.

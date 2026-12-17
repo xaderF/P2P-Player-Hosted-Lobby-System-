@@ -158,6 +158,18 @@ void App::on_event(const transport::Event& event, platform::TimePoint now) {
         return;
     }
     if (client_) {
+        if (const auto* dc = std::get_if<transport::event::Disconnected>(&event);
+            dc && retry_via_relay_ && dc->peer == client_->host() &&
+            dc->reason == transport::CloseReason::ConnectTimeout &&
+            client_->state() == ClientSession::State::Connecting) {
+            // The punch looked fine but the host never answered our Hello
+            // on that path (the NATs only let the probes through, or the
+            // path broke since). Don't give up: the relay always works.
+            client_.reset();
+            connect_relayed(now, "could not connect directly after all; relaying through the "
+                                 "matchmaker");
+            return;
+        }
         client_->on_event(event, now);
     }
     // A connection nobody asked for (we only accept while hosting, but a
@@ -222,7 +234,7 @@ void App::cmd_help() {
     info("  /who                         players in your lobby");
     info("  /ready                       toggle ready (the host starts when all are ready)");
     info("  /start, /reset               host: start the game / back to the lobby");
-    info("  /kick <name>                 host: remove a player (they can't come back)");
+    info("  /kick <name>                 host: remove a player (banned from that address)");
     info("  /private [on|off]            host: hide the lobby from the browser (join by id)");
     info("  /name <name>                 change your name (outside a lobby)");
     info("  /leave                       leave (or close) your lobby");
@@ -738,6 +750,15 @@ void App::on_introduced(const protocol::Introduce& intro, platform::TimePoint no
     if (!intro.peer_is_host) {
         // We're the host; the joiner will connect to us. Probe it too: our
         // outgoing probes are what open our NAT to its packets.
+        //
+        // The matchmaker sends this a few times (one copy may be lost).
+        // While we're still punching towards that joiner, a copy is a
+        // repeat: ignore it. Afterwards, it's a retried join: start over.
+        const auto running = host_punchers_.find(intro.peer_public);
+        if (running != host_punchers_.end() &&
+            running->second.puncher.status() == Puncher::Status::Punching) {
+            return;
+        }
         info(intro.peer_public.to_string() + " is joining via the matchmaker");
         if (!config_.no_punch) {
             host_punchers_.erase(intro.peer_public);  // a retried join restarts it
@@ -759,7 +780,7 @@ void App::on_introduced(const protocol::Introduce& intro, platform::TimePoint no
     join_host_ = intro.peer_public;
     lobby_id_ = intro.lobby_id;
     if (config_.no_punch) {
-        connect_relayed(now);
+        connect_relayed(now, "relaying through the matchmaker (--no-punch)");
         return;
     }
     join_puncher_.emplace(endpoint_, intro.lobby_id,
@@ -804,22 +825,23 @@ void App::tick_punchers(platform::TimePoint now) {
         case Puncher::Status::Direct:
             info("hole punched: connecting directly to " + join_puncher_->direct()->to_string());
             connect(*join_puncher_->direct(), join_password_hash_, now);
+            retry_via_relay_ = true;  // if the direct connect itself fails
             return;
         case Puncher::Status::TimedOut:
-            connect_relayed(now);
+            connect_relayed(now, "hole punching failed; relaying through the matchmaker");
             return;
     }
 }
 
-void App::connect_relayed(platform::TimePoint now) {
+void App::connect_relayed(platform::TimePoint now, std::string_view why) {
+    retry_via_relay_ = false;
     if (config_.relay == nullptr || !config_.relay->can_relay() || !join_host_) {
         error("could not reach the host directly, and no relay is available");
         forget_join();
         back_to_idle("join cancelled");
         return;
     }
-    info(config_.no_punch ? "relaying through the matchmaker (--no-punch)"
-                          : "hole punching failed; relaying through the matchmaker");
+    info(std::string{why});
     config_.relay->set_relayed(*join_host_, true);
     connect(*join_host_, join_password_hash_, now);
 }
@@ -834,6 +856,7 @@ void App::forget_join() {
     }
     join_host_.reset();
     join_puncher_.reset();
+    retry_via_relay_ = false;
 }
 
 // ---------------------------------------------------------------------------

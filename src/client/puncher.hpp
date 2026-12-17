@@ -5,10 +5,11 @@
 //
 // Both sides send PUNCH probes to every candidate address of the other
 // (public as the matchmaker saw it, and private for the same-LAN case)
-// every 50 ms. Outgoing probes open our NAT for the peer's replies; the
-// first probe or reply that arrives from a candidate proves that path works
-// in both directions. If nothing arrives within 3 s, the caller falls back
-// to the relay.
+// every 50 ms. Outgoing probes open our NAT for the peer's replies. Each
+// side answers the other's probes with a reply; the first reply that
+// arrives from a candidate proves that path works in both directions (a
+// bare probe only proves theirs reaches us). If no reply arrives within
+// 3 s, the caller falls back to the relay.
 
 #include <cstdint>
 #include <optional>

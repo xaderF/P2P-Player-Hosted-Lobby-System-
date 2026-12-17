@@ -47,9 +47,15 @@ bool Puncher::on_punch(const platform::Address& from, const protocol::Punch& pun
         return false;  // not ours: never answer strangers (no reflection)
     }
     if (!punch.reply) {
-        // They can reach us; make sure they learn that we can reach them.
+        // They can reach us. Answer, so they learn whether we can reach
+        // them. A probe on its own proves only that direction: their
+        // router may still drop everything we send (e.g. a symmetric NAT
+        // that maps our packets to a port they never probed from).
         protocol::send_raw(endpoint_, from, protocol::Punch{.lobby_id = lobby_id_, .reply = true});
+        return true;
     }
+    // A reply means one of our probes got through and theirs came back:
+    // the path works both ways.
     if (status_ == Status::Punching) {
         status_ = Status::Direct;
         direct_ = from;

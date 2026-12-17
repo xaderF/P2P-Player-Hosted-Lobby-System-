@@ -6,7 +6,15 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <utility>
+
+#include "protocol/messages.hpp"
 #include "support/world.hpp"
+#include "transport/types.hpp"
+#include "wire/header.hpp"
 
 namespace p2p::client {
 namespace {
@@ -24,6 +32,17 @@ constexpr std::uint32_t kHomeB = Address::from_octets(198, 51, 100, 20, 0).ip();
 constexpr Address kAlice = Address::from_octets(192, 168, 1, 10, 7777);  // LAN of home A
 constexpr Address kBob = Address::from_octets(10, 0, 0, 5, 50001);       // LAN of home B
 constexpr Address kAlicesFlatmate = Address::from_octets(192, 168, 1, 11, 50002);
+
+constexpr auto kIntroduce = std::to_underlying(protocol::MessageType::Introduce);
+constexpr auto kHello = std::to_underlying(transport::ControlType::Hello);
+
+/// The type byte of one of our packets (after the 2-byte magic).
+std::optional<std::uint8_t> packet_type(std::span<const std::byte> data) {
+    if (data.size() < wire::kHeaderSize) {
+        return std::nullopt;
+    }
+    return std::to_integer<std::uint8_t>(data[2]);
+}
 
 class NatTraversalTest : public ::testing::Test {
   protected:
@@ -134,6 +153,89 @@ TEST_F(NatTraversalTest, SameLanConnectsThroughThePrivateAddress) {
     EXPECT_GT(world.net.nat_stats().unroutable, 0U) << "the hairpin path should have failed";
     chat_both_ways(alice, bob);
     EXPECT_EQ(mm.server().stats().relayed, 0U);
+}
+
+/// The matchmaker's INTRODUCE to the host is the one packet nobody retries.
+/// Without it the host never probes, so its router drops the joiner's
+/// probes. Losing the first copy must not cost the direct path.
+TEST_F(NatTraversalTest, LosingTheHostsIntroductionStillPunchesDirectly) {
+    behind(kAlice, kHomeA, NatType::PortRestrictedCone);
+    behind(kBob, kHomeB, NatType::PortRestrictedCone);
+    auto& alice = player(kAlice, "alice");
+    auto& bob = player(kBob, "bob");
+
+    int lost = 0;
+    world.net.set_drop([&](const Address& from, const Address& to, auto data) {
+        if (from == kMatchmaker && to.ip() == kHomeA && packet_type(data) == kIntroduce &&
+            lost == 0) {
+            ++lost;
+            return true;
+        }
+        return false;
+    });
+    host_and_join(alice, bob);
+
+    EXPECT_EQ(lost, 1);
+    EXPECT_TRUE(bob.saw("hole punched: connecting directly")) << bob.dump();
+    EXPECT_FALSE(bob.saw("relaying")) << bob.dump();
+    EXPECT_EQ(alice.count("is joining via the matchmaker"), 1U)
+        << "the repeated introductions are one join\n"
+        << alice.dump();
+    chat_both_ways(alice, bob);
+    EXPECT_EQ(mm.server().stats().relayed, 0U);
+}
+
+/// Bob's router lets anyone in but gives every destination its own port.
+/// Alice's probes reach him, yet his answers leave from a port her router
+/// has never seen. Her probes alone must not count as a working path.
+TEST_F(NatTraversalTest, OneWayPathIsNotMistakenForAPunchedHole) {
+    behind(kAlice, kHomeA, NatType::PortRestrictedCone);
+    behind(kBob, kHomeB, NatType::SymmetricOpenFiltering);
+    auto& alice = player(kAlice, "alice");
+    auto& bob = player(kBob, "bob");
+
+    say(alice, "/create friday");
+    ASSERT_TRUE(wait_for(alice, "is listed"));
+    const auto join_started = world.now();
+    say(bob, "/join friday");
+    ASSERT_TRUE(wait_for(bob, "joined the lobby")) << bob.dump() << "--- host:\n" << alice.dump();
+    // The punch's 3 s, then the relay: not the 5 s connect timeout on top.
+    EXPECT_LT(world.now() - join_started, platform::Duration{4s});
+
+    EXPECT_FALSE(bob.saw("hole punched")) << bob.dump();
+    EXPECT_TRUE(bob.saw("hole punching failed; relaying through the matchmaker")) << bob.dump();
+    chat_both_ways(alice, bob);
+    EXPECT_GT(mm.server().stats().relayed, 0U);
+}
+
+/// The punch works both ways, but the connection itself doesn't get
+/// through on that path. The join falls back to the relay instead of
+/// sending bob back to the browser.
+TEST_F(NatTraversalTest, DirectConnectFailureFallsBackToTheRelay) {
+    behind(kAlice, kHomeA, NatType::PortRestrictedCone);
+    behind(kBob, kHomeB, NatType::PortRestrictedCone);
+    auto& alice = player(kAlice, "alice");
+    auto& bob = player(kBob, "bob");
+
+    // Lose bob's Hellos on the direct path only (relayed ones go to the
+    // matchmaker, wrapped).
+    world.net.set_drop([&](const Address& from, const Address& to, auto data) {
+        return from == kBob && to != kMatchmaker && packet_type(data) == kHello;
+    });
+    say(alice, "/create friday");
+    ASSERT_TRUE(wait_for(alice, "is listed"));
+    say(bob, "/join friday");
+    ASSERT_TRUE(wait_for(bob, "joined the lobby", 12s)) << bob.dump() << "--- host:\n"
+                                                        << alice.dump();
+
+    EXPECT_TRUE(bob.saw("hole punched: connecting directly")) << bob.dump();
+    EXPECT_TRUE(bob.saw("could not connect directly after all; relaying through the matchmaker"))
+        << bob.dump();
+    EXPECT_FALSE(bob.saw("lost connection")) << bob.dump();
+    EXPECT_GT(world.net.dropped(), 0U);
+    chat_both_ways(alice, bob);
+    say(bob, "/who");
+    EXPECT_TRUE(bob.saw("connection to host: relayed")) << bob.dump();
 }
 
 // --- relay fallback ------------------------------------------------------------

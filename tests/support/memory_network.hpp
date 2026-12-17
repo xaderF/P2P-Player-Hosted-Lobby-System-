@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -29,6 +30,11 @@ enum class NatType : std::uint8_t {
     /// A new public port for every destination. Carrier NATs and many
     /// hotspots; hole punching fails, so the relay is needed.
     Symmetric,
+    /// Symmetric mapping but endpoint-independent filtering: anyone may
+    /// send to any of its public ports. A peer's probes get in, but our
+    /// answers leave from a port the peer never heard of, so a path that
+    /// looks open from this side only works one way.
+    SymmetricOpenFiltering,
 };
 
 class MemoryNetwork {
@@ -54,7 +60,17 @@ class MemoryNetwork {
 
     void put_behind_nat(const platform::Address& host, std::size_t nat) { behind_[host] = nat; }
 
+    /// Returns true to lose a datagram. Sees the sender's own (private)
+    /// address, before any NAT, and the destination it addressed.
+    using DropFn = std::function<bool(const platform::Address& from, const platform::Address& to,
+                                      std::span<const std::byte> data)>;
+    void set_drop(DropFn drop) { drop_ = std::move(drop); }
+
     void deliver(platform::Address from, platform::Address to, std::span<const std::byte> data) {
+        if (drop_ && drop_(from, to, data)) {
+            ++dropped_;
+            return;
+        }
         const auto src_nat = nat_of(from);
         const auto dst_nat = nat_of(to);
 
@@ -83,8 +99,9 @@ class MemoryNetwork {
             }
             const auto inside = nat.reverse.find(to);
             const auto permit = nat.permits.find(to);
-            if (inside == nat.reverse.end() || permit == nat.permits.end() ||
-                !permit->second.contains(from)) {
+            const bool open = nat.type == NatType::SymmetricOpenFiltering;
+            if (inside == nat.reverse.end() ||
+                (!open && (permit == nat.permits.end() || !permit->second.contains(from)))) {
                 ++nat_stats_.filtered;
                 return;
             }
@@ -108,6 +125,8 @@ class MemoryNetwork {
     void clear(const platform::Address& at) { inboxes_.erase(at); }
 
     [[nodiscard]] const NatStats& nat_stats() const noexcept { return nat_stats_; }
+    /// Datagrams lost to the drop function.
+    [[nodiscard]] std::uint64_t dropped() const noexcept { return dropped_; }
 
   private:
     struct Nat {
@@ -122,8 +141,9 @@ class MemoryNetwork {
 
         platform::Address map(const platform::Address& inside, const platform::Address& dest) {
             // Cone: one mapping per private socket. Symmetric: one per destination.
-            const auto key =
-                std::pair{inside, type == NatType::Symmetric ? dest : platform::Address{}};
+            const bool symmetric =
+                type == NatType::Symmetric || type == NatType::SymmetricOpenFiltering;
+            const auto key = std::pair{inside, symmetric ? dest : platform::Address{}};
             const auto it = mappings.find(key);
             if (it != mappings.end()) {
                 return it->second;
@@ -149,6 +169,8 @@ class MemoryNetwork {
     std::vector<Nat> nats_;
     std::unordered_map<platform::Address, std::size_t> behind_;
     NatStats nat_stats_;
+    DropFn drop_;
+    std::uint64_t dropped_ = 0;
 };
 
 /// PacketIo bound to one address on a MemoryNetwork.
