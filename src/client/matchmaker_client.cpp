@@ -104,6 +104,10 @@ void MatchmakerClient::on_raw(const transport::event::RawPacket& packet) {
 void MatchmakerClient::on_reply(const protocol::LobbyCreated& m) {
     if (complete(Request::Create, m.request_id)) {
         hosted_ = m.lobby_id;
+        // Heartbeat at the next tick, not a second from now: the new
+        // listing says 1 player until then, which is wrong when re-listing
+        // a lobby that already has players (after a matchmaker restart).
+        last_heartbeat_.reset();
         results_.emplace_back(Created{m.lobby_id});
     }
 }

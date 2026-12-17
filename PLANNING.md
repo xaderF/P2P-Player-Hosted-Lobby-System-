@@ -452,14 +452,14 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 **Done when:** the whole flow (browse → join → ready → play → kick) works through the UI alone, with no command-line flags beyond the matchmaker address. ✅ `LobbyFeaturesTest.WholeFlowThroughUiActions` drives it with only the actions the screens emit; checked by hand with real processes (matchmaker, a GUI client, headless peers over UDP) and screenshots of every screen except the create form. Mouse clicks themselves weren't automated: try it once with `cmake --preset ui`.
 
 ### Phase 8: Resilience and netlab
-- [ ] When the host is lost, clients return to the browser and the host's lobby leaves the matchmaker list *(mostly there: clients already return to the browser on host timeout, and a dead host's lobby expires after 15 s. What's left is an end-to-end test of the `kill -9` host case and showing the reason in the UI)*
-- [ ] `netlab` with the `Process` and `Scenario` types; scenarios `4-players`, `lossy-join`, `kill-host`, `kick`
-- [ ] `netlab` scenarios run in CI
+- [x] When the host is lost, clients return to the browser and the host's lobby leaves the matchmaker list (`resilience_test.cpp`: four players behind three kinds of NAT, one relayed, 10% loss, host killed mid-game; everyone is back in the browser with the reason as an error notice, the lobby expires, and the survivors host and join again. Plus `netlab kill-host` with real processes)
+- [x] `netlab` with the `Process` and `Scenario` types; scenarios `4-players`, `lossy-join`, `kill-host`, `kick`
+- [x] `netlab` scenarios run in CI (one CTest test each, label `netlab`)
 - [ ] libFuzzer target on the protocol decoder
 - [ ] A second fuzz target on `Connection`/`Endpoint`: feed sequences of random packets (valid headers, random seq/ack/ack_bits/flags) and check that nothing crashes and that the invariants hold (pending queue bounded, nothing delivered twice). The decoder is the easy part; the ack and reorder logic is where subtle bugs live
-- [ ] Wraparound soak test on `FakeClock`: run a connection past 65,536 packets and 65,536 reliable messages at 10% loss, and check that delivery, acks and RTT still behave. At 20 Hz plus acks, a real session wraps `seq` in about 30–60 minutes
-- [ ] A `matchmaker-restart` netlab scenario: hosts re-register, and lobbies come back without user action
-- [ ] The matchmaker logs a one-line stats summary every 60 s (lobbies, requests, rate-limited, relayed packets, relay pairs)
+- [x] Wraparound soak test on `FakeClock`: run a connection past 65,536 packets and 65,536 reliable messages at 10% loss, and check that delivery, acks and RTT still behave. At 20 Hz plus acks, a real session wraps `seq` in about 30–60 minutes
+- [x] A `matchmaker-restart` netlab scenario: hosts re-register, and lobbies come back without user action
+- [x] The matchmaker logs a one-line stats summary every 60 s (lobbies, requests, rate-limited, relayed packets, relay pairs)
 - [ ] Enforce `clang-tidy` in CI (Phase 0 left it as config only)
 
 **Done when:** every scenario passes in CI, and the fuzzer runs for 10 minutes without a crash.
@@ -570,6 +570,12 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-17 | A relayed joiner asks the host to punch again (`RETRY_PUNCH`) at 30, 90 and 210 s; on a reply each side stops relaying (`RelayIo::set_direct`) | Both routers need probes at the same moment, so the joiner can't retry alone. Three tries cover passing causes without probing forever behind symmetric NATs. Found while building it: probes to a relayed peer went through the relay and "proved" a fake direct path; the relay now never carries connectionless packets |
 | 2026-12-17 | Interpolation delay adapts (67–250 ms) instead of a fixed 150 ms | A clean link draws ~80 ms sooner; a lossy one grows to cover its real loss streaks. Smoothness test passes over 20 seeds |
 | 2026-12-17 | Chat is rate-limited on both sides: client 5/s burst 10, host 5/s burst 20 | The host can only judge rate by arrival time, and a stall releases its backlog at once: honest players lost lines. Clients now pace themselves (instant feedback), and the host's larger burst only matters for modified clients |
+| 2026-12-17 | The matchmaker forwards relay packets as bytes, rewriting the 6-byte address in place | Decoding into `RelayPacket` and encoding again cost two allocations and three copies per relayed packet, and the relay carries every relayed game packet. Same checks (pair, sizes); a test pins the bytes as identical |
+| 2026-12-17 | `Endpoint::set_raw_handler`: the matchmaker reads connectionless packets straight from the receive buffer | Every matchmaker packet used to be copied into a queued event vector first |
+| 2026-12-17 | Host broadcasts are encoded once, not once per player | Snapshots go to every player 20 times a second |
+| 2026-12-17 | `kSentHistory` 1024 → 256 | Each slot now holds a bundle's message ids; 256 keeps a connection at ~14 KB. An ack for a packet 256 sends old can only follow ~256 losses in a row, and missing it costs one resend |
+| 2026-12-17 | A newly created lobby heartbeats at once | After a matchmaker restart the re-listed lobby showed 1 player until the next heartbeat; netlab `matchmaker-restart` caught it |
+| 2026-12-17 | netlab: fork/exec with stdin/stdout pipes, `poll()` on all outputs, SIGKILL + reap in destructors | No stray processes after a failure; scenarios read like the e2e shell script but with real timeouts per step and a full log dump on failure |
 | 2026-12-16 | Interpolation delay 150 ms, not 100 ms | Measured: 100 ms stalled and jumped on two lost snapshots in a row, which at 10% loss per hop happens every few seconds. 150 ms covers two (§4, Phase 6 finding) |
 | 2026-12-16 | Simulate at 60 Hz, snapshot at 20 Hz | Movement stays fine-grained on the host while snapshots stay at ~1.4 KB/s per client |
 | 2026-12-16 | raylib is an opt-in build (`P2P_BUILD_UI`), confined to `ui/window.cpp` | CI and headless use never download or compile it; every test runs without a display |

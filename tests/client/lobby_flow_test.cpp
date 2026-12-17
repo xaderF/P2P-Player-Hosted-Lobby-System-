@@ -207,6 +207,9 @@ TEST_F(LobbyFlowTest, LobbyIsRelistedAfterTheMatchmakerRestarts) {
     EXPECT_TRUE(alice.saw("registering it again"));
     EXPECT_EQ(alice.app().state(), App::State::Hosting);
     EXPECT_EQ(alice.count("is listed"), 2U);
+    // With its real player count straight away, not "1/4" for a second.
+    world.run(50ms);
+    EXPECT_EQ(fresh.server().lobbies().list("", 0, 16).lobbies.at(0)->player_count, 2U);
 
     // The relisted lobby works: a new player can find and join it.
     auto& carol = player(kCarol, "carol");

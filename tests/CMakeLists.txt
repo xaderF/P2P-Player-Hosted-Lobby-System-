@@ -76,7 +76,9 @@ foreach(app IN ITEMS matchmaker peer_client netlab)
 endforeach()
 
 add_test(NAME cli.netlab.no_args COMMAND netlab)
-set_tests_properties(cli.netlab.no_args PROPERTIES PASS_REGULAR_EXPRESSION "not implemented yet")
+set_tests_properties(cli.netlab.no_args PROPERTIES WILL_FAIL TRUE)
+add_test(NAME cli.netlab.list COMMAND netlab --list)
+set_tests_properties(cli.netlab.list PROPERTIES PASS_REGULAR_EXPRESSION "kill-host")
 if(P2P_BUILD_UI)
     # The window is the default; it still needs something to do.
     add_test(NAME cli.peer_client.window_needs_a_mode COMMAND peer_client)
@@ -101,4 +103,12 @@ foreach(scenario IN ITEMS direct lobby)
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/e2e/run.sh" "${PROJECT_BINARY_DIR}" ${scenario})
     set_tests_properties(e2e.${scenario} PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "PASS ${scenario}:" FAIL_REGULAR_EXPRESSION "FAIL:")
+endforeach()
+
+# ---------------------------------------------------------------------------
+# netlab: multi-process scenarios (Phase 8), one CTest test each.
+# ---------------------------------------------------------------------------
+foreach(scenario IN ITEMS 4-players lossy-join kill-host kick matchmaker-restart)
+    add_test(NAME netlab.${scenario} COMMAND netlab --bin-dir "${PROJECT_BINARY_DIR}" ${scenario})
+    set_tests_properties(netlab.${scenario} PROPERTIES TIMEOUT 90 LABELS netlab)
 endforeach()

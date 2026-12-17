@@ -4,6 +4,7 @@
 #include <sys/wait.h>
 
 #include <algorithm>
+#include <array>
 #include <csignal>
 #include <iostream>
 #include <utility>
@@ -68,10 +69,11 @@ std::size_t Scenario::count(const std::string& name, std::string_view text) cons
 }
 
 void Scenario::wait_for(const std::string& name, std::string_view text,
-                        std::chrono::milliseconds timeout, std::size_t n) {
+                        std::chrono::milliseconds timeout, std::size_t count) {
+    const std::size_t n = count;
     child(name);  // fail early on a typo
     const auto deadline = Clock::now() + timeout;
-    while (count(name, text) < n) {
+    while (this->count(name, text) < n) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
         if (left <= 0ms) {
             fail(name + " never printed '" + std::string{text} + "'" +
@@ -190,7 +192,7 @@ bool run_scenario(const ScenarioDef& def, const std::string& bin_dir, std::uint1
 
 namespace {
 
-const std::vector<std::string> kPlayers = {"bob", "carol", "dave"};
+constexpr std::array<const char*, 3> kPlayers = {"bob", "carol", "dave"};
 
 /// alice hosts 'friday' through the matchmaker on port(0).
 void host_friday(Scenario& s, std::vector<std::string> extra = {}) {
