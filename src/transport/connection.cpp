@@ -31,6 +31,7 @@ Connection::Connection(platform::Address peer, ConnectionState initial,
     // more than that in flight.
     config_.max_reliable_in_flight =
         std::min<std::size_t>(config_.max_reliable_in_flight, ReliableReceiver::kWindow);
+    config_.max_resend_interval = std::max(config_.max_resend_interval, config_.min_resend_interval);
 }
 
 // ---------------------------------------------------------------------------
@@ -193,7 +194,6 @@ platform::TimePoint Connection::next_deadline() const {
             auto deadline = last_heard_ + config_.timeout;
             deadline = std::min(
                 deadline, last_sent_ ? *last_sent_ + config_.heartbeat_interval : TimePoint::min());
-            const auto resend_after = resend_interval();
             const std::size_t window = std::min(config_.max_reliable_in_flight, pending_.size());
             for (std::size_t i = 0; i < window; ++i) {
                 const PendingReliable& msg = pending_[i];
@@ -203,7 +203,7 @@ platform::TimePoint Connection::next_deadline() const {
                 if (msg.send_count == 0) {
                     return TimePoint::min();  // queued, not sent yet
                 }
-                deadline = std::min(deadline, msg.last_sent + resend_after);
+                deadline = std::min(deadline, msg.last_sent + resend_interval(msg));
             }
             return deadline;
         }
@@ -305,14 +305,13 @@ void Connection::mark_reliable_acked(std::uint16_t id) {
 }
 
 void Connection::send_due_reliables(platform::TimePoint now) {
-    const auto resend_after = resend_interval();
     const std::size_t window = std::min(config_.max_reliable_in_flight, pending_.size());
     for (std::size_t i = 0; i < window; ++i) {
         PendingReliable& msg = pending_[i];
         if (msg.acked) {
             continue;
         }
-        if (msg.send_count > 0 && now - msg.last_sent < resend_after) {
+        if (msg.send_count > 0 && now - msg.last_sent < resend_interval(msg)) {
             continue;
         }
         // Each transmission gets a fresh packet seq; the message id stays
@@ -328,11 +327,18 @@ void Connection::send_due_reliables(platform::TimePoint now) {
     }
 }
 
-platform::Duration Connection::resend_interval() const noexcept {
-    // 1.5 × RTT leaves headroom for jitter; the floor avoids hammering the
-    // peer on very fast links.
-    const auto scaled = rtt_.smoothed() * 3 / 2;
-    return std::max(scaled, config_.min_resend_interval);
+platform::Duration Connection::resend_interval(const PendingReliable& msg) const noexcept {
+    // The RTT timeout (mean + 4 × deviation) absorbs jitter. The floor
+    // avoids hammering the peer on very fast links; the ceiling keeps the
+    // channel responsive after a long outage. Each resend doubles the
+    // wait (exponential backoff), so a congested or lossy link isn't fed a
+    // burst of copies of every message in flight.
+    auto interval =
+        std::clamp(rtt_.timeout(), config_.min_resend_interval, config_.max_resend_interval);
+    for (std::uint32_t i = 1; i < msg.send_count && interval < config_.max_resend_interval; ++i) {
+        interval *= 2;
+    }
+    return std::min(interval, config_.max_resend_interval);
 }
 
 void Connection::close_with(CloseReason reason) noexcept {

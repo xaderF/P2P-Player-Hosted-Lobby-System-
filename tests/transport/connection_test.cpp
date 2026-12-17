@@ -267,6 +267,50 @@ TEST_F(ConnectionTest, LostReliableMessageIsResent) {
     EXPECT_EQ(test::string_of(got[0].payload), "retry me");
 }
 
+TEST_F(ConnectionTest, ResendsBackOffExponentiallyUpToTheCeiling) {
+    connect();  // RTT ~0 here, so the timeout starts at the 100 ms floor
+    a->queue_reliable(kChat, test::bytes_of("into the void"));
+    a->update(now);
+    ASSERT_EQ(count_type(a_out, kChat), 1U);
+
+    // Nothing ever gets through. Step in 10 ms ticks and note each resend.
+    std::vector<std::chrono::milliseconds> gaps;
+    auto last = now;
+    for (int i = 0; i < 400; ++i) {  // 4 s: under the 5 s timeout
+        a_out.clear();
+        now += 10ms;
+        a->update(now);
+        if (count_type(a_out, kChat) > 0) {
+            gaps.push_back(std::chrono::duration_cast<std::chrono::milliseconds>(now - last));
+            last = now;
+        }
+    }
+    ASSERT_GE(gaps.size(), 4U);
+    EXPECT_EQ(gaps[0], 100ms);
+    EXPECT_EQ(gaps[1], 200ms);
+    EXPECT_EQ(gaps[2], 400ms);
+    EXPECT_EQ(gaps[3], 800ms);
+    for (std::size_t i = 4; i < gaps.size(); ++i) {
+        EXPECT_EQ(gaps[i], 1000ms) << "capped at max_resend_interval";
+    }
+    // The old fixed 100 ms would have sent ~40 copies in 4 s.
+    EXPECT_LE(a->stats().reliable_resent, 6U);
+}
+
+TEST_F(ConnectionTest, NextDeadlineFollowsTheBackoff) {
+    connect();
+    a->update(now);
+    flush(a_out, *b);
+    a->queue_reliable(kChat, test::bytes_of("x"));
+    a->update(now);
+    a_out.clear();
+    now += 100ms;
+    a->update(now);  // first resend
+    ASSERT_EQ(count_type(a_out, kChat), 1U);
+    a_out.clear();
+    EXPECT_EQ(a->next_deadline(), now + 200ms);
+}
+
 TEST_F(ConnectionTest, LostAckCausesResendButNoDuplicateDelivery) {
     connect();
     a->queue_reliable(kChat, test::bytes_of("once"));

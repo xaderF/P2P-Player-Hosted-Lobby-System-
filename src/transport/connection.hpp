@@ -46,7 +46,11 @@ struct ConnectionConfig {
     platform::Duration hello_interval = std::chrono::milliseconds{100};
     platform::Duration heartbeat_interval = std::chrono::seconds{1};
     platform::Duration timeout = std::chrono::seconds{5};
+    /// Bounds on the resend timeout. The timeout itself comes from the RTT
+    /// estimate (mean + 4 × deviation) and doubles with each resend of the
+    /// same message, so a loss burst doesn't trigger a resend storm.
     platform::Duration min_resend_interval = std::chrono::milliseconds{100};
+    platform::Duration max_resend_interval = std::chrono::seconds{1};
 
     /// Reliable messages sent but not yet acked. Kept at or below the
     /// 33 packets one ack header can cover, so a single reply acks them all.
@@ -126,6 +130,8 @@ class Connection {
     [[nodiscard]] ConnectionState state() const noexcept { return state_; }
     [[nodiscard]] CloseReason close_reason() const noexcept { return close_reason_; }
     [[nodiscard]] platform::Duration rtt() const noexcept { return rtt_.smoothed(); }
+    /// Mean deviation of the RTT: a jitter measure.
+    [[nodiscard]] platform::Duration rtt_deviation() const noexcept { return rtt_.deviation(); }
     [[nodiscard]] const ConnectionStats& stats() const noexcept { return stats_; }
 
     /// Reliable messages not yet acked by the peer.
@@ -158,7 +164,8 @@ class Connection {
     void process_acks(const wire::PacketHeader& header, platform::TimePoint now);
     void mark_reliable_acked(std::uint16_t id);
     void send_due_reliables(platform::TimePoint now);
-    [[nodiscard]] platform::Duration resend_interval() const noexcept;
+    /// How long after its last send `msg` is due again (with backoff).
+    [[nodiscard]] platform::Duration resend_interval(const PendingReliable& msg) const noexcept;
     void close_with(CloseReason reason) noexcept;
 
     platform::Address peer_;
