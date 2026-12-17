@@ -163,6 +163,60 @@ TEST_F(LobbyFlowTest, MatchmakerNotRespondingIsReported) {
         << bob.dump();
 }
 
+/// Regression (2026-12-16 review): /leave while joining left the JOIN
+/// request retrying; its late failure then moved the app to Idle even
+/// though the user had started hosting in the meantime.
+TEST_F(LobbyFlowTest, LeaveWhileJoiningCancelsTheJoinRequest) {
+    auto& bob =
+        world.add_client(kBob, "bob", Address::from_octets(192, 0, 2, 1, 9000));  // nobody there
+    say(bob, "/join 12345");
+    EXPECT_EQ(bob.app().state(), App::State::Joining);
+    world.run(100ms);
+    say(bob, "/leave");
+    EXPECT_EQ(bob.app().state(), App::State::Idle);
+
+    bob.app().host(0, world.now());  // start hosting before the old join would have failed
+    world.run(5s);
+    EXPECT_EQ(bob.app().state(), App::State::Hosting) << bob.dump();
+    EXPECT_FALSE(bob.saw("could not join")) << bob.dump();
+}
+
+TEST_F(LobbyFlowTest, LeaveWhileJoiningByNameCancelsTheLookup) {
+    hosted_lobby();
+    auto& bob = player(kBob, "bob");
+    say(bob, "/join friday");
+    say(bob, "/leave");  // before the list reply arrives
+    world.run(2s);
+    EXPECT_EQ(bob.app().state(), App::State::Idle);
+    EXPECT_FALSE(bob.saw("asking the matchmaker to join")) << bob.dump();
+}
+
+/// The matchmaker keeps lobbies only in memory. After it restarts, a host's
+/// next heartbeat is answered "not found", and the host lists itself again.
+TEST_F(LobbyFlowTest, LobbyIsRelistedAfterTheMatchmakerRestarts) {
+    auto& alice = hosted_lobby();
+    auto& bob = player(kBob, "bob");
+    say(bob, "/join friday");
+    ASSERT_TRUE(wait_for(bob, "joined the lobby"));
+
+    auto& fresh = world.restart_matchmaker(kMatchmaker);
+    ASSERT_EQ(fresh.server().lobbies().size(), 0U);
+
+    ASSERT_TRUE(world.run_until([&] { return fresh.server().lobbies().size() == 1; }, 5s))
+        << alice.dump();
+    EXPECT_TRUE(alice.saw("registering it again"));
+    EXPECT_EQ(alice.app().state(), App::State::Hosting);
+    EXPECT_EQ(alice.count("is listed"), 2U);
+
+    // The relisted lobby works: a new player can find and join it.
+    auto& carol = player(kCarol, "carol");
+    say(carol, "/join friday");
+    EXPECT_TRUE(wait_for(carol, "joined the lobby")) << carol.dump();
+    // And the existing room was never interrupted.
+    say(bob, "still with you");
+    EXPECT_TRUE(wait_for(alice, "<bob> still with you"));
+}
+
 TEST_F(LobbyFlowTest, CommandsCheckState) {
     auto& alice = hosted_lobby();
     say(alice, "/join something");

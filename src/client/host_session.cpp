@@ -42,7 +42,10 @@ void HostSession::on_event(const transport::Event& event, platform::TimePoint no
     if (const auto* dc = std::get_if<transport::event::Disconnected>(&event)) {
         rejected_.erase(dc->peer);
         unadmitted_.erase(dc->peer);
-        const auto reason = dc->reason == transport::CloseReason::Timeout
+        // Replaced: the player's process restarted on the same address, so
+        // the old instance is gone without a goodbye, like a timeout.
+        const auto reason = dc->reason == transport::CloseReason::Timeout ||
+                                    dc->reason == transport::CloseReason::Replaced
                                 ? protocol::LeaveReason::TimedOut
                                 : protocol::LeaveReason::Quit;
         remove_player(dc->peer, reason, now);

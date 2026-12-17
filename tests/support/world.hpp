@@ -131,6 +131,28 @@ class ClientNode {
     bool stopped_ = false;
 };
 
+/// A bare transport endpoint with no app on top: for tests that need a
+/// peer that misbehaves (connects but never speaks, sends forged packets).
+class RawNode {
+  public:
+    RawNode(MemoryNetwork& net, platform::Address address) : node_{net, address} {}
+
+    void step(platform::TimePoint now) {
+        node_.endpoint().receive_all(now);
+        node_.endpoint().update(now);
+        for (auto& e : node_.endpoint().drain_events()) {
+            events_.push_back(std::move(e));
+        }
+    }
+
+    transport::Endpoint& endpoint() noexcept { return node_.endpoint(); }
+    [[nodiscard]] const std::vector<transport::Event>& events() const noexcept { return events_; }
+
+  private:
+    NetNode node_;
+    std::vector<transport::Event> events_;
+};
+
 /// Steps everything in lockstep on a shared FakeClock.
 class World {
   public:
@@ -140,6 +162,22 @@ class World {
     MatchmakerNode& add_matchmaker(platform::Address address) {
         matchmakers_.push_back(std::make_unique<MatchmakerNode>(net, address));
         return *matchmakers_.back();
+    }
+
+    /// Simulates a matchmaker crash and restart: same address, empty state.
+    MatchmakerNode& restart_matchmaker(platform::Address address) {
+        for (auto& m : matchmakers_) {
+            if (m->address() == address) {
+                m = std::make_unique<MatchmakerNode>(net, address);
+                return *m;
+            }
+        }
+        return add_matchmaker(address);
+    }
+
+    RawNode& add_raw(platform::Address address) {
+        raws_.push_back(std::make_unique<RawNode>(net, address));
+        return *raws_.back();
     }
 
     ClientNode& add_client(platform::Address address, std::string name,
@@ -178,10 +216,14 @@ class World {
         for (auto& c : clients_) {
             c->step(clock.now());
         }
+        for (auto& r : raws_) {
+            r->step(clock.now());
+        }
     }
 
     std::vector<std::unique_ptr<MatchmakerNode>> matchmakers_;
     std::vector<std::unique_ptr<ClientNode>> clients_;
+    std::vector<std::unique_ptr<RawNode>> raws_;
 };
 
 }  // namespace p2p::test

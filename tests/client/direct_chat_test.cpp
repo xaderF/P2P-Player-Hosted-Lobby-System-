@@ -100,6 +100,55 @@ TEST_F(DirectChatTest, ChatArrivesInOrderOverALossyNetwork) {
     }
 }
 
+/// Regression (2026-12-16 review): a peer that connected but never sent
+/// CONNECT_REQUEST held a connection slot for as long as it kept the
+/// connection alive.
+TEST_F(DirectChatTest, ConnectionThatNeverAsksToJoinIsDropped) {
+    auto& alice = start_host();
+    auto& lurker = world.add_raw(kCarol);
+    lurker.endpoint().connect(kAlice, world.now());
+    world.run(100ms);
+    ASSERT_EQ(alice.endpoint().connection_count(), 1U);
+
+    // It keeps the connection alive with keep-alives, but never asks to join.
+    ASSERT_TRUE(world.run_until([&] { return alice.endpoint().connection_count() == 0; }, 6s))
+        << alice.dump();
+    EXPECT_TRUE(alice.saw("connected but never asked to join"));
+    EXPECT_GE(world.now(), platform::TimePoint{} + HostSession::kJoinDeadline);
+
+    // A real player can still get in afterwards.
+    auto& bob = join(kBob, "bob");
+    EXPECT_TRUE(joined(bob)) << bob.dump();
+}
+
+TEST_F(DirectChatTest, PlayerWhoAsksToJoinInTimeIsNotDropped) {
+    auto& alice = start_host();
+    auto& bob = join(kBob, "bob");
+    ASSERT_TRUE(joined(bob));
+    world.run(HostSession::kJoinDeadline + 1s);
+    EXPECT_FALSE(alice.saw("never asked to join"));
+    EXPECT_EQ(alice.app().host_session()->player_count(), 2U);
+}
+
+/// A player whose process restarts on the same port (e.g. behind a NAT that
+/// reuses the mapping) is treated as a fresh join, not stuck as a ghost.
+TEST_F(DirectChatTest, PlayerRestartingOnTheSamePortCanRejoin) {
+    auto& alice = start_host();
+    auto& bob = join(kBob, "bob");
+    ASSERT_TRUE(joined(bob));
+    bob.kill();
+
+    auto& bob2 = join(kBob, "bob2");
+    ASSERT_TRUE(joined(bob2)) << alice.dump();
+    EXPECT_TRUE(alice.saw("bob left")) << alice.dump();
+    EXPECT_TRUE(alice.saw("bob2 joined"));
+    world.run(50ms);
+    EXPECT_EQ(alice.app().host_session()->player_count(), 2U);
+
+    bob2.app().handle_line("still here", world.now());
+    EXPECT_TRUE(world.run_until([&] { return alice.saw("<bob2> still here"); }, 2s));
+}
+
 TEST_F(DirectChatTest, KilledClientTimesOutAtTheHost) {
     auto& alice = start_host();
     auto& bob = join(kBob, "bob");

@@ -1,4 +1,5 @@
 #include "transport/net_sim.hpp"
+#include "wire/header.hpp"
 
 #include <gtest/gtest.h>
 
@@ -58,6 +59,27 @@ TEST_F(NetSimTest, LatencyHoldsPacketsBack) {
     EXPECT_TRUE(received().empty());
     sim.update(now + 50ms);
     EXPECT_EQ(received().size(), 1U);
+}
+
+TEST_F(NetSimTest, DeadlineIsTheNextDelayedPacket) {
+    NetSim sim{src, {.latency = 50ms}};
+    sim.update(now);
+    EXPECT_EQ(sim.next_deadline(), TimePoint::max());  // nothing queued
+    send_numbered(sim, 1);
+    EXPECT_EQ(sim.next_deadline(), now + 50ms);
+    sim.update(now + 50ms);
+    EXPECT_EQ(sim.next_deadline(), TimePoint::max());
+}
+
+TEST_F(NetSimTest, OversizeIncomingPacketIsNotTruncatedToAValidSize) {
+    NetSim sim{dst, {.incoming = true}};
+    std::vector<std::byte> big(wire::kMaxPacketSize + 1, std::byte{0x50});
+    src.send(dst_addr, big);
+    sim.update(now);
+    std::array<std::byte, wire::kMaxPacketSize + 1> buf{};
+    const auto got = sim.receive(buf);
+    ASSERT_TRUE(got.has_value());
+    EXPECT_EQ(got->size, wire::kMaxPacketSize + 1);  // Endpoint can now see it's oversize
 }
 
 TEST_F(NetSimTest, LossRateIsApproximatelyRight) {

@@ -89,8 +89,8 @@ void Endpoint::receive_all(platform::TimePoint now) {
         // A Hello with a new salt from a peer we already know means it
         // restarted (or its NAT reused the mapping) before the old
         // connection timed out. The old connection is dead: replace it.
-        if (it != connections_.end() && is_hello && config_.accept_incoming &&
-            header->salt != 0 && header->salt != it->second->salt()) {
+        if (it != connections_.end() && is_hello && config_.accept_incoming && header->salt != 0 &&
+            header->salt != it->second->salt()) {
             events_.emplace_back(event::Disconnected{got->from, CloseReason::Replaced});
             connections_.erase(it);
             it = connections_.end();

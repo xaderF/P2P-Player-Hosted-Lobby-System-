@@ -62,9 +62,8 @@ void MatchmakerServer::sweep(platform::TimePoint now) {
     }
     limiter_.prune(now);
     relay_limiter_.prune(now);
-    std::erase_if(relay_pairs_, [&](const auto& entry) {
-        return now - entry.second >= config_.relay_idle_ttl;
-    });
+    std::erase_if(relay_pairs_,
+                  [&](const auto& entry) { return now - entry.second >= config_.relay_idle_ttl; });
 }
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::CreateLobby& m,

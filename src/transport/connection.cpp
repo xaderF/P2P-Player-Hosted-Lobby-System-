@@ -188,8 +188,8 @@ platform::TimePoint Connection::next_deadline() const {
                 return TimePoint::min();
             }
             auto deadline = last_heard_ + config_.timeout;
-            deadline = std::min(deadline, last_sent_ ? *last_sent_ + config_.heartbeat_interval
-                                                     : TimePoint::min());
+            deadline = std::min(
+                deadline, last_sent_ ? *last_sent_ + config_.heartbeat_interval : TimePoint::min());
             const auto resend_after = resend_interval();
             const std::size_t window = std::min(config_.max_reliable_in_flight, pending_.size());
             for (std::size_t i = 0; i < window; ++i) {

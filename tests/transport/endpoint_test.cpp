@@ -126,8 +126,7 @@ TEST_F(EndpointTest, PeerRestartingOnSameAddressGetsAFreshConnection) {
     // Crash without a Disconnect, and restart on the same port.
     client = std::make_unique<Peer>(net, client_addr, EndpointConfig{.salt_seed = 2});
     client->endpoint->connect(host_addr, clock.now());
-    client->endpoint->send(host_addr, Channel::Reliable, kChat, test::bytes_of("new"),
-                           clock.now());
+    client->endpoint->send(host_addr, Channel::Reliable, kChat, test::bytes_of("new"), clock.now());
 
     const bool delivered = run_until(
         {&host, client.get()},
@@ -196,7 +195,6 @@ TEST_F(EndpointTest, EachConnectionGetsItsOwnNonZeroSalt) {
     EXPECT_EQ(host.endpoint->connection(client_addr)->salt(), sa);
     EXPECT_EQ(host.endpoint->connection(b.addr)->salt(), sb);
 }
-
 
 TEST_F(EndpointTest, HandshakeEmitsConnectedOnBothSides) {
     Peer host{net, host_addr, host_config()};

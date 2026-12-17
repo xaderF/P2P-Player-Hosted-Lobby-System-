@@ -282,7 +282,7 @@ struct SnapshotPlayer {
 struct Snapshot {
     static constexpr auto kType = MessageType::Snapshot;
     static constexpr auto kChannel = transport::Channel::Unreliable;
-    std::uint32_t tick = 0;  ///< Host simulation tick (60 Hz).
+    std::uint32_t tick = 0;                 ///< Host simulation tick (60 Hz).
     std::vector<SnapshotPlayer> players{};  ///< At most kMaxPlayers.
     friend bool operator==(const Snapshot&, const Snapshot&) = default;
 };

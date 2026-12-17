@@ -8,9 +8,9 @@
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <utility>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include "matchmaker/lobby_registry.hpp"
 #include "matchmaker/rate_limiter.hpp"
@@ -37,8 +37,8 @@ struct MatchmakerStats {
     std::uint64_t requests = 0;
     std::uint64_t rate_limited = 0;
     std::uint64_t invalid = 0;
-    std::uint64_t relayed = 0;        ///< Packets forwarded.
-    std::uint64_t relay_denied = 0;   ///< Not an introduced pair, or over budget.
+    std::uint64_t relayed = 0;       ///< Packets forwarded.
+    std::uint64_t relay_denied = 0;  ///< Not an introduced pair, or over budget.
 };
 
 class MatchmakerServer {

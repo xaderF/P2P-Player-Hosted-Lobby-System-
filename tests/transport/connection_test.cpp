@@ -114,6 +114,51 @@ TEST_F(ConnectionTest, EveryPacketCarriesTheSalt) {
     }
 }
 
+// --- next_deadline (lets the main loop sleep instead of polling) ----------------
+
+TEST_F(ConnectionTest, DeadlineWhileConnectingIsTheNextHello) {
+    EXPECT_EQ(a->next_deadline(), TimePoint::min());  // nothing sent yet: Hello is due now
+    a->update(now);
+    EXPECT_EQ(a->next_deadline(), now + ConnectionConfig{}.hello_interval);
+}
+
+TEST_F(ConnectionTest, IdleConnectedDeadlineIsTheHeartbeat) {
+    connect();
+    a->update(now);  // settle any pending ack
+    flush(a_out, *b);
+    const auto deadline = a->next_deadline();
+    EXPECT_GT(deadline, now);
+    EXPECT_LE(deadline, now + ConnectionConfig{}.heartbeat_interval);
+}
+
+TEST_F(ConnectionTest, QueuedReliableIsDueImmediatelyThenAtTheResend) {
+    connect();
+    a->update(now);
+    ASSERT_TRUE(a->queue_reliable(kChat, test::bytes_of("x")));
+    EXPECT_EQ(a->next_deadline(), TimePoint::min());
+    a->update(now);  // sends it
+    const auto deadline = a->next_deadline();
+    EXPECT_GT(deadline, now);
+    EXPECT_LE(deadline, now + 3 * ConnectionConfig{}.min_resend_interval);
+}
+
+TEST_F(ConnectionTest, PendingAckIsDueImmediately) {
+    connect();
+    b->update(now);
+    flush(b_out, *a);
+    a->update(now);
+    flush(a_out, *b);
+    ASSERT_TRUE(b->queue_reliable(kChat, test::bytes_of("ping")));
+    b->update(now);
+    flush(b_out, *a);  // A received something reliable: it owes an ack
+    EXPECT_EQ(a->next_deadline(), TimePoint::min());
+}
+
+TEST_F(ConnectionTest, ClosedConnectionHasNoDeadline) {
+    a->close(now);
+    EXPECT_EQ(a->next_deadline(), TimePoint::max());
+}
+
 TEST_F(ConnectionTest, HelloRepeatsUntilAnswered) {
     a->update(now);
     EXPECT_EQ(count_type(a_out, kHello), 1U);

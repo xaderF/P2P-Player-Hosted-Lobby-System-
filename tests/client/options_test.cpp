@@ -1,4 +1,5 @@
 #include "client/options.hpp"
+#include "client/app.hpp"
 
 #include <gtest/gtest.h>
 
@@ -11,6 +12,26 @@ using namespace std::chrono_literals;
 
 std::expected<Options, std::string> parse(std::vector<std::string_view> args) {
     return parse_options(args);
+}
+
+TEST(PollTimeout, SleepsUntilTheDeadlineRoundedUp) {
+    const platform::TimePoint now{};
+    EXPECT_EQ(poll_timeout(now + std::chrono::microseconds{2300}, now),
+              std::chrono::milliseconds{3});
+    EXPECT_EQ(poll_timeout(now + std::chrono::microseconds{300}, now),
+              std::chrono::milliseconds{1});
+}
+
+TEST(PollTimeout, OverdueMeansDontSleep) {
+    const platform::TimePoint now{std::chrono::seconds{1}};
+    EXPECT_EQ(poll_timeout(platform::TimePoint::min(), now), std::chrono::milliseconds{0});
+    EXPECT_EQ(poll_timeout(now, now), std::chrono::milliseconds{0});
+}
+
+TEST(PollTimeout, CappedSoAppTimersStillRun) {
+    const platform::TimePoint now{};
+    EXPECT_EQ(poll_timeout(platform::TimePoint::max(), now), std::chrono::milliseconds{100});
+    EXPECT_EQ(poll_timeout(now + std::chrono::seconds{5}, now), std::chrono::milliseconds{100});
 }
 
 TEST(Options, Defaults) {

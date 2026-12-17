@@ -45,8 +45,7 @@ inline constexpr std::size_t kMaxRawPayloadSize = wire::kMaxPacketSize - wire::k
 
 /// Largest packet a connection may produce (so its relay envelope still fits).
 inline constexpr std::size_t kMaxConnectionPacketSize = wire::kMaxPacketSize - kRelayOverhead;
-static_assert(kMaxConnectionPacketSize ==
-              wire::kHeaderSize + kReliableOverhead + kMaxPayloadSize);
+static_assert(kMaxConnectionPacketSize == wire::kHeaderSize + kReliableOverhead + kMaxPayloadSize);
 
 /// One application message handed up from a connection.
 struct Delivery {
