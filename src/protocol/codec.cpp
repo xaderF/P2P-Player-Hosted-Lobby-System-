@@ -472,6 +472,15 @@ bool read(BufferReader& r, SetReady& m) {
     return ok;
 }
 
+// RetryPunch (no fields)
+bool valid(const RetryPunch& /*m*/) {
+    return true;
+}
+void write(BufferWriter& /*w*/, const RetryPunch& /*m*/) {}
+bool read(BufferReader& /*r*/, RetryPunch& /*m*/) {
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
@@ -573,6 +582,8 @@ std::expected<Message, DecodeError> decode(std::uint8_t type, std::span<const st
             return decode_as<LobbyState>(payload);
         case MessageType::SetReady:
             return decode_as<SetReady>(payload);
+        case MessageType::RetryPunch:
+            return decode_as<RetryPunch>(payload);
     }
     return std::unexpected(DecodeError::UnknownType);
 }

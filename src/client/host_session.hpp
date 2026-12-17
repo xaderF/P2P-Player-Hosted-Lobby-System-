@@ -87,6 +87,9 @@ class HostSession {
     /// Addresses of admitted players (for /stats).
     [[nodiscard]] std::vector<std::pair<std::string, platform::Address>> player_addresses() const;
     [[nodiscard]] std::optional<platform::Address> address_of(std::uint8_t id) const;
+    [[nodiscard]] bool is_player(const platform::Address& addr) const {
+        return players_.contains(addr);
+    }
 
     /// Players in the lobby, host included.
     [[nodiscard]] std::uint8_t player_count() const noexcept;

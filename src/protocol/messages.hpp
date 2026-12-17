@@ -62,6 +62,7 @@ enum class MessageType : std::uint8_t {
     Snapshot = 0x39,
     LobbyState = 0x3A,
     SetReady = 0x3B,
+    RetryPunch = 0x3C,
 };
 
 enum class MmErrorCode : std::uint8_t {
@@ -330,9 +331,19 @@ struct SetReady {
     friend bool operator==(const SetReady&, const SetReady&) = default;
 };
 
+/// Joiner → host, over a relayed connection: "let's both try punching a
+/// direct path again, starting now". Hole punching through two routers
+/// needs both sides probing at once, so the joiner can't retry alone.
+struct RetryPunch {
+    static constexpr auto kType = MessageType::RetryPunch;
+    static constexpr auto kChannel = transport::Channel::Reliable;
+    friend bool operator==(const RetryPunch&, const RetryPunch&) = default;
+};
+
 using Message = std::variant<CreateLobby, LobbyCreated, ListLobbies, LobbyList, JoinLobby,
                              Introduce, MmHeartbeat, CloseLobby, MmError, RelayPacket,
                              ConnectRequest, ConnectAccept, ConnectReject, Chat, PlayerJoined,
-                             PlayerLeft, Leave, Punch, PlayerInput, Snapshot, LobbyState, SetReady>;
+                             PlayerLeft, Leave, Punch, PlayerInput, Snapshot, LobbyState, SetReady,
+                             RetryPunch>;
 
 }  // namespace p2p::protocol

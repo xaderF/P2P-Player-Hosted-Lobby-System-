@@ -35,6 +35,7 @@ constexpr Address kAlicesFlatmate = Address::from_octets(192, 168, 1, 11, 50002)
 
 constexpr auto kIntroduce = std::to_underlying(protocol::MessageType::Introduce);
 constexpr auto kHello = std::to_underlying(transport::ControlType::Hello);
+constexpr auto kPunch = std::to_underlying(protocol::MessageType::Punch);
 
 /// The type byte of one of our packets (after the 2-byte magic).
 std::optional<std::uint8_t> packet_type(std::span<const std::byte> data) {
@@ -236,6 +237,75 @@ TEST_F(NatTraversalTest, DirectConnectFailureFallsBackToTheRelay) {
     chat_both_ways(alice, bob);
     say(bob, "/who");
     EXPECT_TRUE(bob.saw("connection to host: relayed")) << bob.dump();
+}
+
+/// Every copy of the host's introduction is lost, so the first punch fails
+/// and bob is relayed. That cause passes: the next retry finds the direct
+/// path and both sides stop relaying, without the session noticing.
+TEST_F(NatTraversalTest, RelayedPlayerMovesToADirectPathOnRetry) {
+    behind(kAlice, kHomeA, NatType::PortRestrictedCone);
+    behind(kBob, kHomeB, NatType::PortRestrictedCone);
+    auto& alice = player(kAlice, "alice");
+    auto& bob = player(kBob, "bob");
+    world.net.set_drop([&](const Address& from, const Address& to, auto data) {
+        return from == kMatchmaker && to.ip() == kHomeA && packet_type(data) == kIntroduce;
+    });
+    host_and_join(alice, bob);
+    ASSERT_TRUE(bob.saw("hole punching failed; relaying")) << bob.dump();
+    world.net.set_drop({});
+
+    ASSERT_TRUE(wait_for(bob, "found a direct path to the host; no longer relaying", 40s))
+        << bob.dump();
+    ASSERT_TRUE(wait_for(alice, "no longer relaying", 5s)) << alice.dump();
+    EXPECT_FALSE(bob.saw("lost connection")) << bob.dump();
+
+    // Nothing goes through the matchmaker any more, in either direction.
+    world.run(1s);
+    const auto relayed = mm.server().stats().relayed;
+    chat_both_ways(alice, bob);
+    world.run(5s);
+    EXPECT_EQ(mm.server().stats().relayed, relayed);
+    say(bob, "/who");
+    EXPECT_TRUE(bob.saw("connection to host: direct")) << bob.dump();
+    say(alice, "/who");
+    EXPECT_TRUE(alice.saw("bob [direct]")) << alice.dump();
+}
+
+/// Behind a symmetric NAT every retry fails. Bob gives up after a few,
+/// and the relayed session carries on untouched.
+TEST_F(NatTraversalTest, RetriesStopWhenNoDirectPathExists) {
+    behind(kAlice, kHomeA, NatType::PortRestrictedCone);
+    behind(kBob, kHomeB, NatType::Symmetric);
+    auto& alice = player(kAlice, "alice");
+    auto& bob = player(kBob, "bob");
+    host_and_join(alice, bob);
+    ASSERT_TRUE(bob.saw("relaying")) << bob.dump();
+
+    std::vector<platform::TimePoint> probes;
+    world.net.set_drop([&](const Address& from, const Address&, auto data) {
+        if (from == kBob && packet_type(data) == kPunch) {
+            probes.push_back(world.now());
+        }
+        return false;
+    });
+    world.run(400s, 20ms);
+
+    // Bursts of probes (one per attempt), ending well before 400 s.
+    int bursts = 0;
+    for (std::size_t i = 0; i < probes.size(); ++i) {
+        if (i == 0 || probes[i] - probes[i - 1] > 5s) {
+            ++bursts;
+        }
+    }
+    EXPECT_EQ(bursts, 3);
+    ASSERT_FALSE(probes.empty());
+    EXPECT_LT(probes.back() - probes.front(), platform::Duration{200s});
+
+    EXPECT_FALSE(bob.saw("no longer relaying"));
+    EXPECT_FALSE(bob.saw("lost connection")) << bob.dump();
+    say(bob, "/who");
+    EXPECT_TRUE(bob.saw("connection to host: relayed"));
+    chat_both_ways(alice, bob);
 }
 
 // --- relay fallback ------------------------------------------------------------

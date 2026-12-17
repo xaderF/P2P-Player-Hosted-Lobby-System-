@@ -16,9 +16,16 @@ namespace {
 
 constexpr auto kRelayType = std::to_underlying(protocol::MessageType::Relay);
 
+bool is_connectionless(std::span<const std::byte> packet) {
+    wire::BufferReader reader{packet};
+    const auto header = wire::read_header(reader);
+    return header && header->has(wire::flag::kConnectionless);
+}
+
 }  // namespace
 
 void RelayIo::set_relayed(const platform::Address& peer, bool relayed) {
+    direct_.erase(peer);
     if (relayed && matchmaker_) {
         relayed_.insert(peer);
     } else {
@@ -26,8 +33,16 @@ void RelayIo::set_relayed(const platform::Address& peer, bool relayed) {
     }
 }
 
+void RelayIo::set_direct(const platform::Address& peer) {
+    relayed_.erase(peer);
+    direct_.insert(peer);
+}
+
 void RelayIo::send(const platform::Address& to, std::span<const std::byte> data) {
-    if (!matchmaker_ || !relayed_.contains(to)) {
+    // Only connection packets are relayed. Connectionless ones (PUNCH
+    // probes) always take the real path: a probe that went through the
+    // relay would "prove" a direct path that doesn't exist.
+    if (!matchmaker_ || !relayed_.contains(to) || is_connectionless(data)) {
         inner_.send(to, data);
         return;
     }
@@ -66,8 +81,11 @@ std::optional<transport::Received> RelayIo::receive(std::span<std::byte> buffer)
         return transport::Received{*matchmaker_, 0};  // garbage: hand up an empty (invalid) packet
     }
     const auto& relayed = std::get<protocol::RelayPacket>(*decoded);
-    // The peer relays to us, so we relay back to it.
-    relayed_.insert(relayed.peer);
+    // The peer relays to us, so we relay back to it: unless a punch has
+    // since proved a direct path (the peer just hasn't switched yet).
+    if (!direct_.contains(relayed.peer)) {
+        relayed_.insert(relayed.peer);
+    }
     ++in_;
     // Safe to overwrite `buffer`: the packet was copied out by decode.
     const std::size_t n = std::min(relayed.packet.size(), buffer.size());

@@ -10,7 +10,9 @@
 //
 // A peer becomes relayed either because we chose it (hole punching failed)
 // or because relayed packets from it arrive (the other side chose it), so
-// both ends agree without an extra message.
+// both ends agree without an extra message. A later punch can prove a
+// direct path (set_direct): from then on we send to that peer directly,
+// and relayed packets still in flight from it no longer flip it back.
 
 #include <cstddef>
 #include <optional>
@@ -36,8 +38,12 @@ class RelayIo final : public transport::PacketIo {
         return inner_.next_deadline();
     }
 
-    /// Route traffic for `peer` through the matchmaker (false: direct again).
+    /// Route traffic for `peer` through the matchmaker (false: direct
+    /// again, and forget any proven direct path).
     void set_relayed(const platform::Address& peer, bool relayed);
+    /// A punch proved a direct path to `peer`: send directly, and keep
+    /// doing so even while its own relayed packets keep arriving.
+    void set_direct(const platform::Address& peer);
     [[nodiscard]] bool is_relayed(const platform::Address& peer) const {
         return relayed_.contains(peer);
     }
@@ -50,6 +56,7 @@ class RelayIo final : public transport::PacketIo {
     transport::PacketIo& inner_;
     std::optional<platform::Address> matchmaker_;
     std::unordered_set<platform::Address> relayed_;
+    std::unordered_set<platform::Address> direct_;  ///< Proven by a later punch.
     std::size_t out_ = 0;
     std::size_t in_ = 0;
 };

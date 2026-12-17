@@ -58,6 +58,45 @@ TEST_F(RelayIoTest, DirectPeersAreUntouched) {
     EXPECT_EQ(relay.packets_relayed_out(), 0U);
 }
 
+TEST_F(RelayIoTest, ProbesToARelayedPeerTakeTheRealPath) {
+    // Regression: a PUNCH relayed through the matchmaker arrived "from" the
+    // peer and proved a direct path that didn't exist.
+    relay.set_relayed(kPeer, true);
+    std::array<std::byte, wire::kHeaderSize + 1> buf{};
+    wire::BufferWriter w{buf};
+    wire::write_header(w, wire::PacketHeader{.type = std::to_underlying(protocol::MessageType::Punch),
+                                             .flags = wire::flag::kConnectionless});
+    w.write_u8(0);
+    relay.send(kPeer, w.written());
+    EXPECT_TRUE(net.take(kPeer).has_value());
+    EXPECT_FALSE(net.take(kMatchmaker).has_value());
+    EXPECT_EQ(relay.packets_relayed_out(), 0U);
+}
+
+TEST_F(RelayIoTest, AProvenDirectPathSurvivesLateRelayedPackets) {
+    relay.set_relayed(kPeer, true);
+    relay.set_direct(kPeer);
+    EXPECT_FALSE(relay.is_relayed(kPeer));
+
+    // The peer hasn't switched yet: its packets still come relayed...
+    const auto env = envelope_from(kPeer, packet(3));
+    net.deliver(kMatchmaker, kSelf, env);
+    std::array<std::byte, wire::kMaxPacketSize> buf{};
+    const auto got = relay.receive(buf);
+    ASSERT_TRUE(got.has_value());
+    EXPECT_EQ(got->from, kPeer);
+    // ...but we keep sending directly.
+    EXPECT_FALSE(relay.is_relayed(kPeer));
+    relay.send(kPeer, packet(4));
+    EXPECT_TRUE(net.take(kPeer).has_value());
+
+    // A new connection from that address starts over.
+    relay.set_relayed(kPeer, false);
+    net.deliver(kMatchmaker, kSelf, env);
+    ASSERT_TRUE(relay.receive(buf).has_value());
+    EXPECT_TRUE(relay.is_relayed(kPeer));
+}
+
 TEST_F(RelayIoTest, RelayedPeersGoThroughTheMatchmakerInAnEnvelope) {
     relay.set_relayed(kPeer, true);
     relay.send(kPeer, packet(2));

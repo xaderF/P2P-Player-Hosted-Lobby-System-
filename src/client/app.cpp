@@ -9,6 +9,7 @@
 #include "client/text.hpp"
 #include "protocol/codec.hpp"
 #include "protocol/password.hpp"
+#include "protocol/send.hpp"
 
 namespace p2p::client {
 
@@ -148,6 +149,11 @@ void App::on_event(const transport::Event& event, platform::TimePoint now) {
         return;
     }
     if (host_) {
+        if (const auto* msg = std::get_if<transport::event::Message>(&event);
+            msg && msg->type == std::to_underlying(protocol::MessageType::RetryPunch)) {
+            on_retry_punch(msg->from, now);  // transport-level: the App owns punching
+            return;
+        }
         if (const auto* dc = std::get_if<transport::event::Disconnected>(&event);
             dc && config_.relay != nullptr) {
             // Gone: if the same address comes back, it starts direct again
@@ -193,6 +199,7 @@ void App::tick(platform::TimePoint now) {
         host_->tick(now);
     }
     tick_punchers(now);
+    tick_upgrade(now);
     if (client_) {
         client_->tick(now);
     }
@@ -833,15 +840,30 @@ void App::on_punch(const transport::event::RawPacket& raw) {
 }
 
 void App::tick_punchers(platform::TimePoint now) {
-    std::erase_if(host_punchers_, [now](auto& entry) {
-        entry.second.puncher.tick(now);
-        return now >= entry.second.expires;
+    std::erase_if(host_punchers_, [&](auto& entry) {
+        auto& [joiner, hp] = entry;
+        hp.puncher.tick(now);
+        if (hp.upgrade && hp.puncher.status() == Puncher::Status::Direct &&
+            hp.puncher.direct() == joiner && config_.relay != nullptr) {
+            hp.upgrade = false;
+            config_.relay->set_direct(joiner);
+            info("found a direct path to " + joiner.to_string() + "; no longer relaying");
+        }
+        return now >= hp.expires;
     });
 
     if (!join_puncher_) {
         return;
     }
     join_puncher_->tick(now);
+    if (upgrading_ && join_puncher_->status() != Puncher::Status::Punching) {
+        upgrading_ = false;
+        if (join_puncher_->status() == Puncher::Status::Direct &&
+            join_puncher_->direct() == join_host_ && config_.relay != nullptr) {
+            config_.relay->set_direct(*join_host_);
+            info("found a direct path to the host; no longer relaying");
+        }
+    }
     if (state_ != State::Punching) {
         return;
     }
@@ -857,6 +879,50 @@ void App::tick_punchers(platform::TimePoint now) {
             connect_relayed(now, "hole punching failed; relaying through the matchmaker");
             return;
     }
+}
+
+void App::tick_upgrade(platform::TimePoint now) {
+    // Only a joiner in a room, relayed, can ask; the host answers (below).
+    if (!client_ || client_->state() != ClientSession::State::Joined || !join_host_ ||
+        !lobby_id_ || config_.relay == nullptr || config_.no_punch ||
+        !config_.relay->is_relayed(*join_host_)) {
+        return;
+    }
+    if (!upgrade_) {
+        upgrade_ = UpgradeSchedule{.next = now + kFirstUpgradeRetry, .attempts = 0};
+        return;
+    }
+    if (upgrading_ || upgrade_->attempts >= kUpgradeRetries || now < upgrade_->next) {
+        return;
+    }
+    ++upgrade_->attempts;
+    upgrade_->next = now + kFirstUpgradeRetry * (1 << upgrade_->attempts);
+    // Over the relayed connection: the host starts probing as this
+    // arrives, and we start now, so both routers open at about the same
+    // time. The connection itself stays relayed until a probe proves the
+    // direct path both ways.
+    protocol::send(endpoint_, *join_host_, protocol::RetryPunch{}, now);
+    join_puncher_.emplace(endpoint_, *lobby_id_, std::vector{*join_host_}, now, config_.punch);
+    upgrading_ = true;
+}
+
+void App::on_retry_punch(const platform::Address& peer, platform::TimePoint now) {
+    // Only for an admitted, relayed player, and one attempt at a time: a
+    // flood of these restarts nothing, and the probes only ever go to the
+    // player's own address.
+    if (!host_ || !host_->is_player(peer) || !lobby_id_ || config_.relay == nullptr ||
+        config_.no_punch || !config_.relay->is_relayed(peer)) {
+        return;
+    }
+    if (const auto it = host_punchers_.find(peer);
+        it != host_punchers_.end() && it->second.puncher.status() == Puncher::Status::Punching) {
+        return;
+    }
+    host_punchers_.erase(peer);  // a finished one (Puncher isn't assignable)
+    host_punchers_.emplace(
+        peer, HostPunch{.puncher = Puncher{endpoint_, *lobby_id_, {peer}, now, config_.punch},
+                        .expires = now + config_.punch.timeout + std::chrono::seconds{2},
+                        .upgrade = true});
 }
 
 void App::connect_relayed(platform::TimePoint now, std::string_view why) {
@@ -883,6 +949,8 @@ void App::forget_join() {
     join_host_.reset();
     join_puncher_.reset();
     retry_via_relay_ = false;
+    upgrade_.reset();
+    upgrading_ = false;
 }
 
 // ---------------------------------------------------------------------------

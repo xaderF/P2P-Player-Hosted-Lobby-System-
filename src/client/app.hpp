@@ -165,6 +165,8 @@ class App {
 
     void on_punch(const transport::event::RawPacket& raw);
     void tick_punchers(platform::TimePoint now);
+    void tick_upgrade(platform::TimePoint now);
+    void on_retry_punch(const platform::Address& peer, platform::TimePoint now);
     void connect_relayed(platform::TimePoint now, std::string_view why);
     void forget_join();
 
@@ -213,11 +215,26 @@ class App {
     /// connect times out, try once more through the relay.
     bool retry_via_relay_ = false;
 
+    /// Joiner, while relayed: retry for a direct path this long after
+    /// joining, then twice as long after each failed try, kUpgradeRetries
+    /// times in all. A first punch can fail for reasons that pass (a lost
+    /// packet, a slow router); a symmetric NAT never lets one through, so
+    /// the retries stop rather than probe forever.
+    static constexpr auto kFirstUpgradeRetry = std::chrono::seconds{30};
+    static constexpr int kUpgradeRetries = 3;
+    struct UpgradeSchedule {
+        platform::TimePoint next;
+        int attempts = 0;
+    };
+    std::optional<UpgradeSchedule> upgrade_;
+    bool upgrading_ = false;  ///< join_puncher_ is an upgrade attempt.
+
     /// Host: one puncher per introduced joiner (by its public address),
     /// kept a little past its timeout so the joiner's probes get answers.
     struct HostPunch {
         Puncher puncher;
         platform::TimePoint expires;
+        bool upgrade = false;  ///< Answering a relayed player's RETRY_PUNCH.
     };
     std::map<platform::Address, HostPunch> host_punchers_;
 };

@@ -60,6 +60,7 @@ std::vector<Message> samples() {
                                {.player_id = 3, .name = "bob#2", .ready = true}}},
         SetReady{.ready = true},
         SetReady{.ready = false},
+        RetryPunch{},
     };
 }
 
