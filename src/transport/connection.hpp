@@ -79,6 +79,11 @@ struct ConnectionStats {
     std::uint64_t bundles_sent = 0;     ///< Packets carrying several reliable messages.
     std::uint64_t messages_bundled = 0;  ///< Reliable transmissions that went in a bundle.
     std::uint64_t reliable_acked = 0;
+    /// Packets the peer acknowledged, and packets an ack reported missing
+    /// as they left its 33-packet window (lost, or reordered past it).
+    /// lost / (acked + lost) estimates the outgoing loss rate.
+    std::uint64_t packets_acked = 0;
+    std::uint64_t packets_lost = 0;
     std::uint64_t duplicates_dropped = 0;  ///< Reliable messages already delivered.
     std::uint64_t stale_dropped = 0;       ///< Unreliable packets older than the newest.
     std::uint64_t wrong_salt = 0;          ///< Packets for another connection (dropped).
@@ -157,6 +162,9 @@ class Connection {
         std::array<std::uint16_t, kMaxBundleMessages> message_ids{};
         std::uint8_t message_count = 0;
     };
+    /// Counts packets that fell out of the ack window unacked, up to `ack`.
+    void count_lost(std::uint16_t ack);
+    std::optional<std::uint16_t> newest_ack_;
 
     /// The reliable message ids one outgoing packet carries.
     struct CarriedIds {

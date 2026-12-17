@@ -377,6 +377,15 @@ TEST_F(StateSyncTest, WhereAndStatsCommands) {
     EXPECT_TRUE(bob->saw("host (direct): rtt ")) << bob->dump();
     alice->app().handle_line("/stats", world.now());
     EXPECT_TRUE(alice->saw("carol (direct): rtt "));
+    world.run(1500ms);  // a full bandwidth window
+    bob->app().handle_line("/net", world.now());
+    EXPECT_TRUE(bob->saw("host (direct): rtt ")) << bob->dump();
+    EXPECT_TRUE(bob->saw("interpolation delay ")) << bob->dump();
+    EXPECT_TRUE(bob->saw("prediction: 0 corrections, 0 snaps")) << bob->dump();
+    const auto lines = alice->app().net_overlay();
+    ASSERT_EQ(lines.size(), 3U) << "one per player; no client lines on the host";
+    EXPECT_NE(lines[0].find("loss 0.0%"), std::string::npos) << lines[0];
+    EXPECT_EQ(lines[0].find(" 0.0 up"), std::string::npos) << "snapshots flow: " << lines[0];
     bob->app().handle_line("/move x", world.now());
     EXPECT_TRUE(bob->saw("usage: /move"));
 }

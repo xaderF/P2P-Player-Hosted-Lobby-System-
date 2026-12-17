@@ -294,6 +294,34 @@ void Connection::send_control(ControlType type, platform::TimePoint now) {
     send_packet(std::to_underlying(type), {}, {}, now);
 }
 
+void Connection::count_lost(std::uint16_t ack) {
+    // Once the newest ack moves past seq + 32, the peer can never ack seq
+    // again. If the last ack that covered seq still had it missing, it was
+    // lost. Seqs the ack jumped straight past were never reported on at
+    // all (unreliable traffic is acked only when the peer next sends
+    // something), so they count as neither. At most 33 seqs per ack.
+    constexpr std::uint16_t kWindow = 33;
+    if (newest_ack_ && !wire::seq_greater_than(ack, *newest_ack_)) {
+        return;
+    }
+    const std::uint16_t from =
+        newest_ack_ ? static_cast<std::uint16_t>(*newest_ack_ - kWindow + 1)
+                    : static_cast<std::uint16_t>(ack - kWindow + 1);
+    const auto distance = static_cast<std::uint16_t>(ack - (newest_ack_ ? *newest_ack_ : ack));
+    newest_ack_ = ack;
+    if (distance == 0) {
+        return;
+    }
+    const std::uint16_t steps = std::min(distance, kWindow);
+    for (std::uint16_t k = 0; k < steps; ++k) {
+        const auto seq = static_cast<std::uint16_t>(from + k);
+        const SentPacket& sent = sent_.at(seq % kSentHistory);
+        if (sent.in_use && sent.seq == seq && !sent.acked) {
+            ++stats_.packets_lost;
+        }
+    }
+}
+
 void Connection::process_acks(const wire::PacketHeader& header, platform::TimePoint now) {
     // Bit 0 of the walk is `ack` itself; bit i (i >= 1) is ack_bits bit i-1.
     for (unsigned i = 0; i <= 32; ++i) {
@@ -306,6 +334,7 @@ void Connection::process_acks(const wire::PacketHeader& header, platform::TimePo
             continue;
         }
         sent.acked = true;
+        ++stats_.packets_acked;
         // Sample RTT only from the newest acked packet. Older ones in the
         // bitfield may have waited for a later packet to carry their ack,
         // which would inflate the estimate. Even the newest may have waited
@@ -320,6 +349,7 @@ void Connection::process_acks(const wire::PacketHeader& header, platform::TimePo
             mark_reliable_acked(sent.message_ids.at(m));
         }
     }
+    count_lost(header.ack);
 }
 
 void Connection::mark_reliable_acked(std::uint16_t id) {

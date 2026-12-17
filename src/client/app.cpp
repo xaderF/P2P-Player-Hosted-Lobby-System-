@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <utility>
 #include <variant>
 
@@ -116,6 +118,14 @@ void App::handle_line(std::string_view line, platform::TimePoint now) {
         cmd_where(now);
     } else if (command == "/stats") {
         cmd_stats();
+    } else if (command == "/net") {
+        const auto overlay = net_overlay();
+        if (overlay.empty()) {
+            error("no connections");
+        }
+        for (const auto& row : overlay) {
+            info("  " + row);
+        }
     } else if (command == "/ready") {
         toggle_ready(now);
     } else if (command == "/kick") {
@@ -188,6 +198,7 @@ void App::on_event(const transport::Event& event, platform::TimePoint now) {
 }
 
 void App::tick(platform::TimePoint now) {
+    sample_rates(now);
     if (mm_) {
         if (host_) {
             mm_->set_player_count(host_->player_count());
@@ -256,6 +267,7 @@ void App::cmd_help() {
     info("  /create <name> [password]    host a lobby and list it on the matchmaker");
     info("  /join <id|name> [password]   join a lobby");
     info("  /who                         players in your lobby");
+    info("  /net                         link quality: rtt, loss, bandwidth (F3 in the window)");
     info("  /ready                       toggle ready (the host starts when all are ready)");
     info("  /start, /reset               host: start the game / back to the lobby");
     info("  /kick <name>                 host: remove a player (banned from that address)");
@@ -645,6 +657,87 @@ void App::cmd_stats() {
              std::to_string(s.duplicates_dropped) + ", stale " + std::to_string(s.stale_dropped) +
              ", wrong salt " + std::to_string(s.wrong_salt));
     }
+}
+
+namespace {
+
+std::string fixed1(double v) {
+    const auto tenths = static_cast<long long>(std::llround(v * 10.0));
+    return std::to_string(tenths / 10) + "." + std::to_string(std::abs(tenths % 10));
+}
+
+long long ms_of(platform::Duration d) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(d).count();
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, platform::Address>> App::links() const {
+    std::vector<std::pair<std::string, platform::Address>> peers;
+    if (host_) {
+        peers = host_->player_addresses();
+    } else if (client_) {
+        peers.emplace_back("host", client_->host());
+    }
+    return peers;
+}
+
+void App::sample_rates(platform::TimePoint now) {
+    // Rates over windows of a second, so they don't flicker.
+    std::map<platform::Address, RateSample> fresh;
+    for (const auto& [name, addr] : links()) {
+        const auto* conn = endpoint_.connection(addr);
+        if (conn == nullptr) {
+            continue;
+        }
+        const auto& s = conn->stats();
+        const auto it = rates_.find(addr);
+        RateSample rate = it != rates_.end()
+                              ? it->second
+                              : RateSample{.at = now, .sent = s.bytes_sent, .received = s.bytes_received};
+        if (const auto window = std::chrono::duration<double>(now - rate.at).count();
+            window >= 1.0) {
+            rate.up_kbs = static_cast<double>(s.bytes_sent - rate.sent) / window / 1024.0;
+            rate.down_kbs = static_cast<double>(s.bytes_received - rate.received) / window / 1024.0;
+            rate.at = now;
+            rate.sent = s.bytes_sent;
+            rate.received = s.bytes_received;
+        }
+        fresh[addr] = rate;
+    }
+    rates_ = std::move(fresh);  // forget peers that left
+}
+
+std::vector<std::string> App::net_overlay() const {
+    std::vector<std::string> lines;
+    for (const auto& [name, addr] : links()) {
+        const auto* conn = endpoint_.connection(addr);
+        if (conn == nullptr) {
+            continue;
+        }
+        const auto& s = conn->stats();
+        const auto reported = s.packets_acked + s.packets_lost;
+        const std::string loss =
+            reported == 0 ? "-"
+                          : fixed1(100.0 * static_cast<double>(s.packets_lost) /
+                                   static_cast<double>(reported)) +
+                                "%";
+        const auto it = rates_.find(addr);
+        const RateSample rate = it != rates_.end() ? it->second : RateSample{};
+        lines.push_back(name + " (" + path_to(addr) + "): rtt " + std::to_string(ms_of(conn->rtt())) +
+                        " ± " + std::to_string(ms_of(conn->rtt_deviation())) + " ms, loss " + loss +
+                        ", " + fixed1(rate.up_kbs) + " up / " + fixed1(rate.down_kbs) +
+                        " down KB/s");
+    }
+    if (client_ && client_->state() == ClientSession::State::Joined) {
+        const auto& interp = client_->interpolator();
+        lines.push_back("interpolation delay " + std::to_string(ms_of(interp.delay())) +
+                        " ms (target " + std::to_string(ms_of(interp.target_delay())) + ")");
+        const auto& pred = client_->predictor();
+        lines.push_back("prediction: " + std::to_string(pred.corrections()) + " corrections, " +
+                        std::to_string(pred.snaps()) + " snaps");
+    }
+    return lines;
 }
 
 void App::set_buttons(std::uint8_t buttons, platform::TimePoint now) {

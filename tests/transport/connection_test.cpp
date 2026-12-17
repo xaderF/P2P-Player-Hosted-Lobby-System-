@@ -226,6 +226,61 @@ TEST(ConnectionSoak, SurvivesSequenceAndMessageIdWraparound) {
     EXPECT_GT(a.stats().reliable_resent, 0U) << "the loss really happened";
 }
 
+/// a → b drops every 4th packet. `b_talks`: b sends as often as a (acks
+/// ride on its packets); otherwise b only sends heartbeats, so most of a's
+/// packets are never reported on.
+ConnectionStats lossy_one_way(bool b_talks) {
+    TimePoint now{};
+    std::vector<Packet> a_wire;
+    std::vector<Packet> b_wire;
+    Connection a{Address::loopback(2), ConnectionState::Connecting, {},
+                 [&](std::span<const std::byte> p) { a_wire.push_back(decode(p)); }, now, 9};
+    Connection b{Address::loopback(1), ConnectionState::Connected, {},
+                 [&](std::span<const std::byte> p) { b_wire.push_back(decode(p)); }, now, 9};
+    std::vector<Delivery> out;
+    int n = 0;
+    for (int step = 0; step < 2000; ++step) {
+        if (a.state() == ConnectionState::Connected) {
+            a.send_unreliable(kChat, test::bytes_of("x"), now);
+            if (b_talks) {
+                b.send_unreliable(kChat, test::bytes_of("y"), now);
+            }
+        }
+        a.update(now);
+        b.update(now);
+        now += 10ms;
+        for (const auto& p : std::exchange(a_wire, {})) {
+            if (++n % 4 != 0) {
+                b.on_packet(p.header, p.body, now, out);
+            }
+        }
+        for (const auto& p : std::exchange(b_wire, {})) {
+            a.on_packet(p.header, p.body, now, out);
+        }
+    }
+    return a.stats();
+}
+
+double loss_rate(const ConnectionStats& s) {
+    return static_cast<double>(s.packets_lost) /
+           static_cast<double>(s.packets_acked + s.packets_lost);
+}
+
+TEST(ConnectionLoss, LostPacketsAreCountedOnceTheyLeaveTheAckWindow) {
+    const auto s = lossy_one_way(true);
+    ASSERT_GT(s.packets_acked + s.packets_lost, 1900U);
+    EXPECT_NEAR(loss_rate(s), 0.25, 0.01);
+}
+
+TEST(ConnectionLoss, SparseAcksDoNotLookLikeLoss) {
+    // b acks only in its 1 s heartbeats: each covers a's last 33 packets,
+    // and the ~70 before them were never reported on. Those aren't lost.
+    const auto s = lossy_one_way(false);
+    EXPECT_LT(s.packets_acked + s.packets_lost, 1000U) << "most were never reported on";
+    EXPECT_GT(s.packets_acked + s.packets_lost, 100U);
+    EXPECT_NEAR(loss_rate(s), 0.25, 0.05);
+}
+
 TEST(ConnectionMemory, StaysSmall) {
     // The sent-packet history dominates; see kSentHistory. A host holds up
     // to 8 of these, a busy relay-free matchmaker none.

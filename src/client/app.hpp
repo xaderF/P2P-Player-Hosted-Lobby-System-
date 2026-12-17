@@ -145,6 +145,12 @@ class App {
     /// "direct" or "relayed" for a peer's address.
     [[nodiscard]] std::string path_to(const platform::Address& peer) const;
 
+    /// The network overlay (F3 in the window, /net in text): one line per
+    /// link with path, RTT ± deviation, outgoing loss and bandwidth, then
+    /// the interpolation delay and prediction stats when we're a client.
+    /// Bandwidth is averaged over the last second (sampled by tick()).
+    [[nodiscard]] std::vector<std::string> net_overlay() const;
+
   private:
     void cmd_help();
     void cmd_list(std::string_view args, platform::TimePoint now);
@@ -237,6 +243,18 @@ class App {
         bool upgrade = false;  ///< Answering a relayed player's RETRY_PUNCH.
     };
     std::map<platform::Address, HostPunch> host_punchers_;
+
+    /// Byte counters a second ago, per peer, for net_overlay()'s rates.
+    struct RateSample {
+        platform::TimePoint at{};
+        std::uint64_t sent = 0;
+        std::uint64_t received = 0;
+        double up_kbs = 0.0;  ///< KB/s over the last full window.
+        double down_kbs = 0.0;
+    };
+    std::map<platform::Address, RateSample> rates_;
+    [[nodiscard]] std::vector<std::pair<std::string, platform::Address>> links() const;
+    void sample_rates(platform::TimePoint now);
 };
 
 }  // namespace p2p::client

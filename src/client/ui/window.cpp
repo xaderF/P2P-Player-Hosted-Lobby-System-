@@ -234,6 +234,7 @@ struct Window::State {
 
     // Room.
     std::string chat;
+    bool net_overlay = false;  ///< F3.
 
     // Dev aid: P2P_UI_SCREENSHOT=prefix saves prefix-1.png, prefix-2.png...
     // every 2 s (up to 20), so screens can be checked without a screen grab.
@@ -536,6 +537,19 @@ void Window::State::room(App& app, const transport::Endpoint& endpoint, const Lo
         const float ly = p.y >= 20 ? p.y - 20 : p.y + size + 4;
         text(label, lx, ly, 14, kText);
     }
+    if (IsKeyPressed(KEY_F3)) {
+        net_overlay = !net_overlay;
+    }
+    if (net_overlay) {
+        const auto lines = app.net_overlay();
+        float h = 8.0F + (18.0F * static_cast<float>(lines.size()));
+        DrawRectangleRec({6, 6, 520, h}, Fade(BLACK, 0.6F));
+        float ly = 10;
+        for (const auto& line : lines) {
+            text(line, 12, ly, 14, kText);
+            ly += 18;
+        }
+    }
     if (!playing) {
         std::string hint;
         if (host) {
@@ -611,7 +625,8 @@ void Window::State::room(App& app, const transport::Endpoint& endpoint, const Lo
         if (const auto* conn = endpoint.connection(me->host())) {
             const auto rtt =
                 std::chrono::duration_cast<std::chrono::milliseconds>(conn->rtt()).count();
-            text("host link: " + app.path_to(me->host()) + ", rtt " + std::to_string(rtt) + " ms",
+            text("host link: " + app.path_to(me->host()) + ", rtt " + std::to_string(rtt) +
+                     " ms (F3: details)",
                  sx, y + 4, 14, kDim);
         }
     }
