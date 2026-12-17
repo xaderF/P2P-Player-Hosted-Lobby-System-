@@ -216,6 +216,7 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::MmHeart
     }
     lobby->last_heartbeat = now;
     lobby->player_count = m.player_count;
+    lobby->unlisted = m.unlisted;
 }
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::CloseLobby& m) {

@@ -81,6 +81,7 @@ void App::host(std::uint32_t password_hash, platform::TimePoint /*now*/) {
 
 void App::connect(const platform::Address& host, std::uint32_t password_hash,
                   platform::TimePoint now) {
+    entered_lobby();
     client_.emplace(endpoint_, host, config_.name, password_hash, log_);
     state_ = State::InRoom;
     client_->start(now);
@@ -91,23 +92,7 @@ void App::handle_line(std::string_view line, platform::TimePoint now) {
         return;
     }
     if (line.front() != '/') {
-        if (state_ == State::Hosting) {
-            if (!host_->send_chat(line, now)) {
-                error("message not sent (1-" + std::to_string(protocol::kMaxChatText) +
-                      " printable characters)");
-            }
-        } else if (state_ == State::Punching) {
-            error("not connected yet");
-        } else if (state_ == State::InRoom) {
-            if (!client_->send_chat(line, now)) {
-                error(client_->state() == ClientSession::State::Joined
-                          ? "message not sent (1-" + std::to_string(protocol::kMaxChatText) +
-                                " printable characters)"
-                          : "not connected yet");
-            }
-        } else {
-            error("you're not in a lobby (try /help)");
-        }
+        say(line, now);
         return;
     }
 
@@ -130,6 +115,22 @@ void App::handle_line(std::string_view line, platform::TimePoint now) {
         cmd_where(now);
     } else if (command == "/stats") {
         cmd_stats();
+    } else if (command == "/ready") {
+        toggle_ready(now);
+    } else if (command == "/kick") {
+        if (args.empty()) {
+            error("usage: /kick <player name>");
+        } else {
+            kick(args, now);
+        }
+    } else if (command == "/private") {
+        cmd_private(args, now);
+    } else if (command == "/start") {
+        start_game(now);
+    } else if (command == "/reset") {
+        reset_game(now);
+    } else if (command == "/name") {
+        set_name(args);
     } else if (command == "/quit") {
         shutdown(now);
     } else {
@@ -184,6 +185,7 @@ void App::tick(platform::TimePoint now) {
         client_->tick(now);
     }
     if (client_ && client_->ended()) {
+        notice_ = LogLine{client_->end_kind(), client_->end_reason()};
         client_.reset();
         forget_join();
         if (mm_) {
@@ -218,6 +220,11 @@ void App::cmd_help() {
     info("  /create <name> [password]    host a lobby and list it on the matchmaker");
     info("  /join <id|name> [password]   join a lobby");
     info("  /who                         players in your lobby");
+    info("  /ready                       toggle ready (the host starts when all are ready)");
+    info("  /start, /reset               host: start the game / back to the lobby");
+    info("  /kick <name>                 host: remove a player (they can't come back)");
+    info("  /private [on|off]            host: hide the lobby from the browser (join by id)");
+    info("  /name <name>                 change your name (outside a lobby)");
     info("  /leave                       leave (or close) your lobby");
     info("  /move <u|d|l|r...|stop>      hold directions, e.g. /move ur (arrow keys in the UI)");
     info("  /where                       where every square is");
@@ -227,38 +234,59 @@ void App::cmd_help() {
 }
 
 void App::cmd_list(std::string_view args, platform::TimePoint now) {
+    list(args, now, true);
+}
+
+void App::list(std::string_view search, platform::TimePoint now, bool announce) {
     if (!require_matchmaker()) {
         return;
     }
-    if (args.size() > protocol::kMaxSearch) {
+    if (search.size() > protocol::kMaxSearch) {
         error("search is too long");
         return;
     }
-    join_by_name_.reset();
-    mm_->list(std::string{args}, 0, now);
+    if (join_by_name_) {
+        return;  // a /join <name> lookup is in flight; its reply decides
+    }
+    announce_list_ = announce;
+    mm_->list(std::string{search}, 0, now);
 }
 
 void App::cmd_create(std::string_view args, platform::TimePoint now) {
+    const auto [name, password] = split_word(args);
+    if (name.empty()) {
+        error("usage: /create <name> [password]");
+        return;
+    }
+    create(name, password, config_.max_players, now);
+}
+
+void App::create(std::string_view lobby_name, std::string_view password, std::uint8_t max_players,
+                 platform::TimePoint now) {
     if (!require_matchmaker()) {
         return;
     }
-    if (state_ == State::Joining || state_ == State::InRoom) {
+    if (state_ == State::Joining || state_ == State::Punching || state_ == State::InRoom) {
         error("leave your current lobby first (/leave)");
         return;
     }
-    const auto [name, password] = split_word(args);
-    if (!protocol::is_valid_text(name, protocol::kMaxLobbyName)) {
-        error("usage: /create <name> [password]  (name: 1-" +
-              std::to_string(protocol::kMaxLobbyName) + " characters, no spaces)");
+    if (!protocol::is_valid_text(lobby_name, protocol::kMaxLobbyName)) {
+        error("lobby name: 1-" + std::to_string(protocol::kMaxLobbyName) + " printable characters");
+        return;
+    }
+    if (max_players < protocol::kMinPlayers || max_players > protocol::kMaxPlayers) {
+        error("max players: " + std::to_string(protocol::kMinPlayers) + "-" +
+              std::to_string(protocol::kMaxPlayers));
         return;
     }
     const auto hash = protocol::password_hash(password);
     if (state_ == State::Idle) {
+        config_.max_players = max_players;
         start_hosting(hash);
     } else {
-        host_->set_password_hash(hash);
+        host_->set_password_hash(hash);  // re-registering under a new name
     }
-    lobby_name_ = std::string{name};
+    lobby_name_ = std::string{lobby_name};
     mm_->create(lobby_name_, config_.max_players, hash, config_.private_address, now);
     info("registering lobby '" + lobby_name_ + "'...");
 }
@@ -276,13 +304,11 @@ void App::cmd_join(std::string_view args, platform::TimePoint now) {
         error("usage: /join <id|name> [password]");
         return;
     }
-    join_password_hash_ = protocol::password_hash(password);
     if (const auto id = parse_lobby_id(target)) {
-        state_ = State::Joining;
-        mm_->join(*id, join_password_hash_, config_.private_address, now);
-        info("asking the matchmaker to join lobby " + std::to_string(*id) + "...");
+        join(*id, password, now);
         return;
     }
+    join_password_hash_ = protocol::password_hash(password);
     if (target.size() > protocol::kMaxSearch) {
         error("lobby name is too long");
         return;
@@ -291,6 +317,161 @@ void App::cmd_join(std::string_view args, platform::TimePoint now) {
     join_by_name_ = JoinByName{std::string{target}, join_password_hash_};
     state_ = State::Joining;
     mm_->list(std::string{target}, 0, now);
+}
+
+void App::join(std::uint32_t lobby_id, std::string_view password, platform::TimePoint now) {
+    if (!require_matchmaker()) {
+        return;
+    }
+    if (state_ != State::Idle) {
+        error("leave your current lobby first (/leave)");
+        return;
+    }
+    join_password_hash_ = protocol::password_hash(password);
+    state_ = State::Joining;
+    lobby_name_.clear();
+    if (lobbies_) {
+        for (const auto& l : lobbies_->lobbies) {
+            if (l.lobby_id == lobby_id) {
+                lobby_name_ = l.name;
+            }
+        }
+    }
+    mm_->join(lobby_id, join_password_hash_, config_.private_address, now);
+    info("asking the matchmaker to join " +
+         (lobby_name_.empty() ? "lobby " + std::to_string(lobby_id) : "'" + lobby_name_ + "'") +
+         "...");
+}
+
+void App::leave(platform::TimePoint now) {
+    cmd_leave(now);
+}
+
+void App::say(std::string_view text, platform::TimePoint now) {
+    const auto too_long = [] {
+        return "message not sent (1-" + std::to_string(protocol::kMaxChatText) +
+               " printable characters)";
+    };
+    if (state_ == State::Hosting) {
+        if (!host_->send_chat(text, now)) {
+            error(too_long());
+        }
+    } else if (state_ == State::Punching || state_ == State::Joining) {
+        error("not connected yet");
+    } else if (state_ == State::InRoom) {
+        if (!client_->send_chat(text, now)) {
+            error(client_->state() == ClientSession::State::Joined ? too_long()
+                                                                   : "not connected yet");
+        }
+    } else {
+        error("you're not in a lobby (try /help)");
+    }
+}
+
+bool App::set_name(std::string_view name) {
+    if (state_ != State::Idle) {
+        error("change your name outside a lobby");
+        return false;
+    }
+    if (!protocol::is_valid_text(name, protocol::kMaxPlayerName)) {
+        error("name: 1-" + std::to_string(protocol::kMaxPlayerName) + " printable characters");
+        return false;
+    }
+    config_.name = std::string{name};
+    info("you are now '" + config_.name + "'");
+    return true;
+}
+
+void App::toggle_ready(platform::TimePoint now) {
+    if (host_) {
+        error("you're the host: /start once everyone is ready");
+        return;
+    }
+    if (!client_ || client_->state() != ClientSession::State::Joined) {
+        error("you're not in a lobby");
+        return;
+    }
+    if (client_->lobby().playing()) {
+        error("the game is already running");
+        return;
+    }
+    client_->set_ready(!client_->ready(), now);
+}
+
+bool App::require_host() {
+    if (!host_) {
+        error("only the host can do that");
+        return false;
+    }
+    return true;
+}
+
+void App::kick(std::string_view player_name, platform::TimePoint now) {
+    if (!require_host()) {
+        return;
+    }
+    if (const auto err = host_->kick(player_name, now)) {
+        error(*err);
+    }
+}
+
+void App::set_private(bool is_private, platform::TimePoint now) {
+    if (!require_host()) {
+        return;
+    }
+    host_->set_private(is_private, now);
+    if (mm_) {
+        mm_->set_unlisted(is_private);
+    }
+    if (is_private && lobby_id_) {
+        info("invite players with: /join " + std::to_string(*lobby_id_));
+    }
+}
+
+void App::cmd_private(std::string_view args, platform::TimePoint now) {
+    if (!require_host()) {
+        return;
+    }
+    if (args.empty()) {
+        set_private(!host_->lobby().is_private(), now);
+    } else if (args == "on" || args == "off") {
+        set_private(args == "on", now);
+    } else {
+        error("usage: /private [on|off]");
+    }
+}
+
+void App::start_game(platform::TimePoint now) {
+    if (!require_host()) {
+        return;
+    }
+    if (const auto err = host_->start(now)) {
+        error(*err);
+    }
+}
+
+void App::reset_game(platform::TimePoint now) {
+    if (!require_host()) {
+        return;
+    }
+    if (const auto err = host_->reset(now)) {
+        error(*err);
+    }
+}
+
+const LobbyModel* App::lobby() const noexcept {
+    if (host_) {
+        return &host_->lobby();
+    }
+    if (client_ && client_->state() == ClientSession::State::Joined &&
+        client_->lobby().size() > 0) {
+        return &client_->lobby();
+    }
+    return nullptr;
+}
+
+void App::entered_lobby() {
+    notice_.reset();
 }
 
 void App::cmd_who() {
@@ -457,6 +638,10 @@ void App::handle_matchmaker_results(platform::TimePoint now) {
                     info("lobby '" + lobby_name_ + "' is listed (id " + std::to_string(r.lobby_id) +
                          ")");
                     relisting_ = false;
+                    lobby_id_ = r.lobby_id;
+                    if (host_ && host_->lobby().is_private()) {
+                        mm_->set_unlisted(true);  // re-registered: stay private
+                    }
                 } else if constexpr (std::is_same_v<T, MatchmakerClient::Listed>) {
                     on_listed(r.list, now);
                 } else if constexpr (std::is_same_v<T, MatchmakerClient::Introduced>) {
@@ -507,6 +692,7 @@ void App::handle_matchmaker_results(platform::TimePoint now) {
 }
 
 void App::on_listed(const protocol::LobbyList& list, platform::TimePoint now) {
+    lobbies_ = list;
     if (join_by_name_) {
         // Prefer an exact (case-insensitive) name match; otherwise accept a
         // unique partial match.
@@ -528,10 +714,14 @@ void App::on_listed(const protocol::LobbyList& list, platform::TimePoint now) {
             return;
         }
         info("asking the matchmaker to join '" + pick->name + "'...");
+        lobby_name_ = pick->name;
         mm_->join(pick->lobby_id, password, config_.private_address, now);
         return;
     }
 
+    if (!announce_list_) {
+        return;
+    }
     if (list.lobbies.empty()) {
         info("no open lobbies");
         return;
@@ -567,6 +757,7 @@ void App::on_introduced(const protocol::Introduce& intro, platform::TimePoint no
     }
     info("matchmaker introduced us to the host at " + intro.peer_public.to_string());
     join_host_ = intro.peer_public;
+    lobby_id_ = intro.lobby_id;
     if (config_.no_punch) {
         connect_relayed(now);
         return;
@@ -650,6 +841,7 @@ void App::forget_join() {
 // ---------------------------------------------------------------------------
 
 void App::start_hosting(std::uint32_t password_hash) {
+    entered_lobby();
     host_.emplace(endpoint_, config_.name, config_.max_players, password_hash, log_);
     endpoint_.set_accept_incoming(true);
     state_ = State::Hosting;
@@ -663,6 +855,7 @@ void App::stop_hosting(platform::TimePoint now) {
     host_.reset();
     endpoint_.set_accept_incoming(false);
     lobby_name_.clear();
+    lobby_id_.reset();
 }
 
 void App::back_to_idle(std::string_view why) {
@@ -670,6 +863,10 @@ void App::back_to_idle(std::string_view why) {
         forget_join();
     }
     state_ = State::Idle;
+    if (!host_) {
+        lobby_name_.clear();
+        lobby_id_.reset();
+    }
     info(std::string{why});
 }
 
@@ -688,6 +885,7 @@ void App::info(std::string text) const {
 }
 
 void App::error(std::string text) const {
+    notice_ = LogLine{LogLine::Kind::Error, text};
     if (log_) {
         log_(LogLine{LogLine::Kind::Error, std::move(text)});
     }

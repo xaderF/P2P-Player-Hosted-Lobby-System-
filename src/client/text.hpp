@@ -36,6 +36,8 @@ namespace p2p::client {
             return "incompatible version";
         case protocol::RejectReason::WrongPassword:
             return "wrong password";
+        case protocol::RejectReason::Banned:
+            return "you were kicked from this lobby";
     }
     return "unknown";
 }

@@ -160,7 +160,8 @@ void MatchmakerClient::tick(platform::TimePoint now) {
     if (hosted_ && (!last_heartbeat_ || now - *last_heartbeat_ >= config_.heartbeat_interval)) {
         protocol::send_raw(
             endpoint_, server_,
-            protocol::MmHeartbeat{.lobby_id = *hosted_, .player_count = player_count_});
+            protocol::MmHeartbeat{
+                .lobby_id = *hosted_, .player_count = player_count_, .unlisted = unlisted_});
         last_heartbeat_ = now;
     }
 }

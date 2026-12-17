@@ -55,7 +55,7 @@ LobbyRegistry::Page LobbyRegistry::list(std::string_view search, std::uint8_t pa
                                         std::size_t page_size) const {
     std::vector<const Lobby*> matches;
     for (const auto& [id, lobby] : lobbies_) {
-        if (contains_ci(lobby.name, search)) {
+        if (!lobby.unlisted && contains_ci(lobby.name, search)) {
             matches.push_back(&lobby);
         }
     }

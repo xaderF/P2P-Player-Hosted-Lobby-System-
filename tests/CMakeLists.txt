@@ -39,7 +39,9 @@ add_executable(p2p_tests
     matchmaker/matchmaker_server_test.cpp
     matchmaker/rate_limiter_test.cpp
     client/direct_chat_test.cpp
+    client/lobby_features_test.cpp
     client/lobby_flow_test.cpp
+    client/lobby_model_test.cpp
     client/nat_traversal_test.cpp
     client/options_test.cpp
     client/puncher_test.cpp

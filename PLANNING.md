@@ -127,12 +127,13 @@ Matchmaker traffic is connectionless request/response. The client retries on tim
 | `MatchmakerClient` | `CREATE`/`LIST`/`JOIN`/`MM_HEARTBEAT` with retries and timeouts |
 | `Puncher` | Takes candidate addresses (public and private), sends `PUNCH` every 50 ms until one gets through or 3 s pass, and ends as `Direct(addr)` or `TimedOut` (fall back to the relay) |
 | `RelayIo` | A `PacketIo` decorator. For peers marked as relayed, it wraps outgoing packets in a `RELAY` envelope to the matchmaker and unwraps incoming ones, so `Endpoint` and `Connection` don't know a relay is involved |
-| `HostSession` | The authority. It owns the roster (the `LobbyModel` from Phase 7) and the `WorldState`, validates every incoming command, steps the simulation at 60 Hz (at most 5 catch-up steps a pass), and broadcasts `SNAPSHOT` every 3rd tick (20 Hz). `LOBBY_STATE` arrives in Phase 7. |
+| `HostSession` | The authority. It owns the true `LobbyModel` and `WorldState`, gives joiners unique names, validates every incoming message (chat budget, ready only while waiting, input only while playing), steps the simulation at 60 Hz (at most 5 catch-up steps a pass), broadcasts `SNAPSHOT` every 3rd tick (20 Hz) and `LOBBY_STATE` on every change. Host-only actions (kick, privacy, start/reset) are methods called by the host's own `App`, never messages. |
 | `ClientSession` | Sends `INPUT` and commands, and applies `LOBBY_STATE` and snapshots to its local mirror |
-| `LobbyModel` | Roster (id, name, color, ready), `host_id`, chat log, privacy, and phase (`Waiting` or `Playing`) |
+| `LobbyModel` | Roster (id, name, ready; colour comes from the id), `host_id`, max players, privacy, and phase (`Waiting` or `Playing`), plus the rules: unique names, who may ready up, when the game can start. Converts to and from `LOBBY_STATE`. The chat log lives in the UI's log history instead. Built in Phase 7 |
 | `Simulation` (`src/game/`) | The pure step function: moves squares (diagonals normalized) and clamps them to the room. Built in Phase 6 |
 | `Interpolator` (`src/game/`) | Buffers up to 10 snapshots and draws the room on the host's tick timeline, `kInterpolationDelay` (150 ms, 9 ticks) behind the newest estimate. Render time never goes backwards; at the ends of the buffer it holds still. Built in Phase 6 |
-| `ui/` | raylib, only in builds with `P2P_BUILD_UI=ON`. Phase 6 has one window (`ui/window.cpp`: the room, the status bar, arrow keys/WASD); Phase 7 splits it into `BrowserScreen`, `CreateLobbyScreen`, `ConnectingScreen`, `RoomScreen`, each drawing from the models and returning `UiAction`s. |
+| `UiAction` + `apply()` | raylib-free (`client/ui_action.hpp`): what the screens can ask for (refresh, join, create, leave, say, rename, ready, kick, private, start, reset, dismiss notice), turned into `App` calls. Tested without a window |
+| `ui/` | raylib, only in builds with `P2P_BUILD_UI=ON` (`ui/window.cpp`). Four screens picked from `App` state each frame: lobby browser (search, list, password, join by id, name, notice banner), create lobby (name, password, max players), connecting (matchmaker / punching / connecting, cancel), room (the squares, roster with ready flags and direct/relayed per player, host controls, chat panel). Each draws from `App` and returns `UiAction`s |
 
 #### netlab (`src/netlab/`)
 | Type | Responsibility |
@@ -152,9 +153,11 @@ Browser
 Any state ──error / timeout / kicked / host lost / leave──► Browser (with a message)
 ```
 
-On the host side, each new `INTRODUCE` starts a `Puncher` for that joiner while the room keeps running. A successful `CONNECT_REQ` adds the joiner to the roster and broadcasts the roster (today as `PLAYER_JOINED`; see §7 on `LOBBY_STATE`).
+On the host side, each new `INTRODUCE` starts a `Puncher` for that joiner while the room keeps running. A successful `CONNECT_REQ` adds the joiner to the roster and broadcasts the whole roster as `LOBBY_STATE`.
 
-**Built (Phase 5):** `App` has the states `Idle`, `Hosting`, `Joining`, `Punching` and `InRoom`. There is no separate `Connecting` state: `InRoom` covers it until `CONNECT_ACCEPT` arrives. `Creating` isn't a separate state either: the host starts accepting connections at once, and the lobby is listed when `LOBBY_CREATED` arrives.
+Inside a room the lobby has its own phase: **Waiting** (squares frozen, players toggle ready) → host presses Start once every other player is ready → **Playing** (everyone moves) → host presses Reset → Waiting again, everyone unready and back at their spawn corner. Players may join mid-game.
+
+**Built (Phase 5, unchanged in 7):** `App` has the states `Idle`, `Hosting`, `Joining`, `Punching` and `InRoom`. There is no separate `Connecting` state: `InRoom` covers it until `CONNECT_ACCEPT` arrives. `Creating` isn't a separate state either: the host starts accepting connections at once, and the lobby is listed when `LOBBY_CREATED` arrives.
 
 ### 2.4 Main loop (same shape in both apps)
 
@@ -199,7 +202,7 @@ The order matters: handle incoming events *before* `endpoint.update()`, so repli
 │   ├── game/        world (constants), simulation, interpolator
 │   ├── client/      main, app, options, matchmaker_client, puncher, relay_io,
 │   │                host_session, client_session, room_view, text,
-│   │                ui/window (raylib, P2P_BUILD_UI only); planned: lobby_model
+│   │                lobby_model, ui_action, ui/window (raylib, P2P_BUILD_UI only)
 │   ├── netlab/      main (stub; planned: process, scenario)
 │   └── tools/       udp_echo (Phase 1 dev tool)
 ├── tests/           one test file per module, support/ (in-memory network,
@@ -274,7 +277,7 @@ Sent connectionless (no handshake, no transport reliability). Each request carri
 | `LOBBY_LIST` | 0x13 | mm → client | request_id, page, page_count, ≤ 16 × [lobby_id, name, players, max, locked] |
 | `JOIN_LOBBY` | 0x14 | client → mm | request_id, lobby_id, password_hash, private ip:port |
 | `INTRODUCE` | 0x15 | mm → host and client | request_id, lobby_id, peer_is_host, peer public ip:port (as the matchmaker saw it), peer private ip:port |
-| `MM_HEARTBEAT` | 0x16 | host → mm | lobby_id, player_count (every 1 s; keeps the lobby listed and the NAT mapping alive) |
+| `MM_HEARTBEAT` | 0x16 | host → mm | lobby_id, player_count, unlisted (every 1 s; keeps the lobby listed and the NAT mapping alive. `unlisted` = private: left out of `LOBBY_LIST`, still joinable by id) |
 | `CLOSE_LOBBY` | 0x17 | host → mm | lobby_id (sent twice; the 15 s expiry covers the rest) |
 | `MM_ERROR` | 0x18 | mm → any | request_id (0 = about a heartbeat), code (invalid request, not found, full, wrong password, server full) |
 | `RELAY` | 0x19 | either ↔ mm | peer ip:port, wrapped peer packet. Sent with header flags `connectionless` + `relayed`. On the way in, `peer` is the destination; the matchmaker rewrites it to the sender before forwarding. Only forwarded between pairs the matchmaker introduced (Phase 5) |
@@ -286,18 +289,19 @@ Sent over a transport connection, except `PUNCH`, which is connectionless. Rows 
 |---|---|---|---|
 | `CONNECT_REQUEST` | 0x30 | reliable | protocol version, name (≤ 16 B), password_hash |
 | `CONNECT_ACCEPT` | 0x31 | reliable | your player_id, host's player_id |
-| `CONNECT_REJECT` | 0x32 | reliable | reason (lobby full, version mismatch, wrong password) |
+| `CONNECT_REJECT` | 0x32 | reliable | reason (lobby full, version mismatch, wrong password, banned: kicked earlier) |
 | `CHAT` | 0x33 | reliable | sender_id, sender_name, text (≤ 200 B). The host fills in the sender; clients can't speak as anyone else |
-| `PLAYER_JOINED` | 0x34 | reliable | player_id, name |
-| `PLAYER_LEFT` | 0x35 | reliable | player_id, reason |
+| `PLAYER_JOINED` | 0x34 | reliable | player_id, name. *Retired in Phase 7:* joins show up in `LOBBY_STATE`; the codec keeps it |
+| `PLAYER_LEFT` | 0x35 | reliable | player_id, reason. A notice for the chat log, sent just before the `LOBBY_STATE` without the player (so clients still know the name) |
 | `LEAVE` | 0x36 | reliable | reason (quit, host closed, timed out, kicked) |
 | `PUNCH` | 0x37 | connectionless | lobby_id, reply flag. Each side probes every candidate every 50 ms; a probe is answered with `reply = 1`, so one round trip proves the path both ways. Probes from anyone not introduced are ignored, never answered |
-| `INPUT` | 0x38 | unreliable, sequenced | buttons (u8: up/down/left/right). The held state is resent, not edges, so a lost packet only delays it. *(codec only.)* The planned `client_tick` was dropped: add it back if prediction (Phase 10) needs it |
-| `SNAPSHOT` | 0x39 | unreliable, sequenced | host tick (u32, 60 Hz), ≤ 4 × [player_id, x, y] (quantized to i16) *(codec only)* |
-| `LOBBY_STATE` | — | reliable | full roster: ids, names, ready flags, host id, privacy |
-| `SET_READY` | — | reliable | bool |
-| `KICK` | — | reliable | target player_id (host only, validated) |
+| `INPUT` | 0x38 | unreliable, sequenced | buttons (u8: up/down/left/right). The held state is resent, not edges, so a lost packet only delays it. Ignored while the lobby is waiting. The planned `client_tick` was dropped: add it back if prediction (Phase 10) needs it |
+| `SNAPSHOT` | 0x39 | unreliable, sequenced | host tick (u32, 60 Hz), ≤ 4 × [player_id, x, y] (quantized to i16) |
+| `LOBBY_STATE` | 0x3A | reliable | host_id, max_players, private, phase (waiting/playing), ≤ 4 × [player_id, name, ready], sorted by id, host included. Sent whole on every change |
+| `SET_READY` | 0x3B | reliable | bool (client → host; only while waiting) |
 | `HOST_MIGRATE` | — | reliable | new_host_id, new host's address (stretch) |
+
+There is no `KICK` (or privacy, start or reset) message: the host performs those locally, so there is nothing a client could forge. A client sending a host → client message type (`LOBBY_STATE`, `CONNECT_ACCEPT`, ...) is ignored and counted.
 
 All text fields must be printable: bytes below 0x20 and 0x7F are rejected, so a peer can't send terminal escape sequences. A decoder accepts a payload only if every byte is consumed and every field is in range.
 
@@ -431,17 +435,20 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 **Finding:** the planned 100 ms interpolation delay (two snapshot intervals) wasn't enough. With every node at 10% loss, a snapshot crosses two lossy hops (about 19% loss), and two lost in a row froze squares for three frames and then made them jump. Raised to 150 ms (three intervals): the smoothness test went from 5/40 seeds passing to 39/40. The remaining hitch, three lost in a row, is about one per 8 s of movement and is allowed once per 2 s window.
 
 ### Phase 7: Lobby features and full UI
-- [ ] `LobbyModel` (moved from Phase 6): roster with id, name, color, ready; host id; chat log; privacy; phase
-- [ ] `BrowserScreen` with search, and `CreateLobbyScreen` with name, max players, and password
-- [ ] Room UI: chat panel, ready toggle, and host-only controls (kick, privacy toggle, start/reset)
-- [ ] Host-side validation: ignore commands from non-hosts and impossible inputs
-- [ ] Error and kick messages shown when a player returns to the browser
-- [ ] Settle `LOBBY_STATE` vs `PLAYER_JOINED`/`PLAYER_LEFT` before adding ready flags and privacy (§7)
-- [ ] Unique names in a room: the host adds a suffix (`bob#2`) when a name is taken, so nobody can pose as the host or another player
-- [ ] Per-player chat rate limit on the host (for example 5 lines/s with a small burst), so one client can't flood everyone
-- [ ] A kicked player's address can't rejoin the same lobby for the rest of the session
+- [x] `LobbyModel` (moved from Phase 6): roster (id, name, ready), host id, max players, privacy, phase; plus unique names, ready and start rules. 6 unit tests
+- [x] Lobby browser with search (refreshes on arrival, every 3 s and as you type), password and join-by-id; create-lobby form with name, max players and password
+- [x] Room UI: chat panel (with `/commands` in the chat box), ready toggle, and host-only controls (kick, privacy toggle, start/reset). Plus a connecting screen with cancel
+- [x] Host-side validation: host-only actions have no message at all; `SET_READY` while playing, `INPUT` while waiting and host → client message types from a client are ignored (and counted)
+- [x] Error and kick messages shown as a banner when a player returns to the browser (`App::notice()`): kicked, rejected (with the reason), host closed, join failed
+- [x] Settled `LOBBY_STATE` vs `PLAYER_JOINED`/`PLAYER_LEFT` (§7): `LOBBY_STATE` is the roster; `PLAYER_LEFT` stays as a notice
+- [x] Unique names in a room: the host adds a suffix (`bob#2`) when a name is taken, ignoring case and never splitting a UTF-8 character
+- [x] Per-player chat rate limit on the host (5 lines/s, burst 10, one notice per second)
+- [x] A kicked player's address can't rejoin the same lobby for the rest of the session
+- [x] Private lobbies: hidden from `LOBBY_LIST` via a flag on `MM_HEARTBEAT`, joinable by id (the room panel shows the id to share)
+- [x] Game phases: squares stay put while waiting; start needs every other player ready; reset sends everyone back to their corner, unready
+- [x] Headless parity: `/ready`, `/start`, `/reset`, `/kick <name>`, `/private [on|off]`, `/name <name>`
 
-**Done when:** the whole flow (browse → join → ready → play → kick) works through the UI alone, with no command-line flags beyond the matchmaker address.
+**Done when:** the whole flow (browse → join → ready → play → kick) works through the UI alone, with no command-line flags beyond the matchmaker address. ✅ `LobbyFeaturesTest.WholeFlowThroughUiActions` drives it with only the actions the screens emit; checked by hand with real processes (matchmaker, a GUI client, headless peers over UDP) and screenshots of every screen except the create form. Mouse clicks themselves weren't automated: try it once with `cmake --preset ui`.
 
 ### Phase 8: Resilience and netlab
 - [ ] When the host is lost, clients return to the browser and the host's lobby leaves the matchmaker list *(mostly there: clients already return to the browser on host timeout, and a dead host's lobby expires after 15 s. What's left is an end-to-end test of the `kill -9` host case and showing the reason in the UI)*
@@ -500,7 +507,8 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - The matchmaker rate-limits requests per source IP (10/s, burst 20), with separate budgets for heartbeats (50/s, burst 100) and relay traffic (300/s, burst 600). Rate-limited requests get no reply.
 - Reflection: UDP source addresses can be forged, so an attacker could make the matchmaker send replies to a victim. A `LOBBY_LIST` reply can be roughly 20× the size of the request, so the per-IP rate limit is what caps the damage. A forged `JOIN_LOBBY` also makes a host probe a third party's address; the probes are small and stop after 3 s.
 - The relay forwards only between pairs the matchmaker introduced, so it can't be used as an open proxy to hide an attacker's address.
-- The host attributes chat, so clients can't speak as each other. Phase 7 adds unique names and a per-player chat rate limit.
+- The host attributes chat, so clients can't speak as each other. Names are unique in a room (ignoring case: a second "Alice" becomes "Alice#2"), so nobody can pose as the host or another player. Each player gets 5 chat lines/s with a burst of 10; extra lines are dropped and the sender gets one "slow down" notice per second.
+- Host-only actions never travel over the wire, so they can't be forged. A kicked player's address is refused (`CONNECT_REJECT: banned`) for the rest of that lobby's life. This is per address: someone who changes IP or port can come back, which is fine for a demo.
 - A connection that never sends `CONNECT_REQUEST` is dropped after 5 s, so it can't hold a slot (join deadline, Phase 5).
 - The decoder validates every length field. Fuzz testing backs this up.
 
@@ -511,7 +519,7 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - [ ] Should the matchmaker also speak a tiny HTTP endpoint (`/lobbies`) for a web status page? It would be good for the demo, but it's extra scope. (Listed under Phase 10.)
 - [x] ~~Is `std::expected` available on the target compilers?~~ Yes, in C++23 mode on Apple Clang 16 and GCC 14. It isn't available in C++20 mode, so the build uses C++23.
 - [ ] **Password handling:** is hashing with a lobby-specific salt enough for the demo? The code doesn't salt today: `protocol/password.hpp` is a plain FNV-1a of the password, so the same password gives the same hash in every lobby. Options: (a) accept that and close the question, since §6 already says this isn't security; or (b) hash `lobby name + password`, which costs one line on each side and stops a sniffed hash working in other lobbies.
-- [ ] **Roster updates: `LOBBY_STATE` or incremental messages?** §3 plans one full `LOBBY_STATE` message, but the code sends `PLAYER_JOINED` / `PLAYER_LEFT`. Before Phase 7 adds ready flags, privacy and kicks, pick one. Suggestion: send the full `LOBBY_STATE` on every change (at most 4 players, so it's tiny), because one message can't get out of step and new fields don't need new message types. Keep `PLAYER_JOINED`/`PLAYER_LEFT` only if you want join and leave notices with a reason in the chat log.
+- [x] ~~**Roster updates: `LOBBY_STATE` or incremental messages?**~~ `LOBBY_STATE`, sent whole on every change (Phase 7). `PLAYER_LEFT` stays as a chat-log notice because it carries the reason; `PLAYER_JOINED` is retired.
 - [x] ~~**Header size for the salt:**~~ Grew the header to 16 bytes (see the decision log).
 
 ---
@@ -558,3 +566,9 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-16 | Simulate at 60 Hz, snapshot at 20 Hz | Movement stays fine-grained on the host while snapshots stay at ~1.4 KB/s per client |
 | 2026-12-16 | raylib is an opt-in build (`P2P_BUILD_UI`), confined to `ui/window.cpp` | CI and headless use never download or compile it; every test runs without a display |
 | 2026-12-16 | `LobbyModel` moved to Phase 7 | It belongs with `LOBBY_STATE` and the roster UI; building it alone in Phase 6 would have been guesswork |
+| 2026-12-16 | Full `LOBBY_STATE` on every change; `PLAYER_JOINED` retired | ≤ 4 players makes it tiny; one message can't drift out of step, and ready/privacy/phase needed no new message types |
+| 2026-12-16 | No wire message for kick, privacy, start or reset | The host is local to its own `App`: a client has nothing to forge, so there's nothing to validate |
+| 2026-12-16 | Private = unlisted (joinable by id), carried on `MM_HEARTBEAT` | No new matchmaker message; takes effect within one heartbeat (1 s) |
+| 2026-12-16 | Squares are frozen while the lobby is waiting | Gives "ready → play" a meaning; Phase 6 tests now ready up and start first |
+| 2026-12-16 | Chat limit 5 lines/s, burst 10, on the host | Covers fast typing and a burst of resends after loss (a lossy link delivers reliable messages in clumps); found by the old 100-lines/s chat test, now spaced at 4/s |
+| 2026-12-16 | Screens emit `UiAction`s applied by a raylib-free `apply()` | The UI's behaviour is tested in CI without a display; the raylib code only draws |

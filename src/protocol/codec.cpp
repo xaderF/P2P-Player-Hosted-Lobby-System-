@@ -198,11 +198,14 @@ bool valid(const MmHeartbeat& m) {
 void write(BufferWriter& w, const MmHeartbeat& m) {
     w.write_u32(m.lobby_id);
     w.write_u8(m.player_count);
+    write_bool(w, m.unlisted);
 }
 bool read(BufferReader& r, MmHeartbeat& m) {
+    bool ok = true;
     m.lobby_id = r.read_u32();
     m.player_count = r.read_u8();
-    return true;
+    m.unlisted = read_bool(r, ok);
+    return ok;
 }
 
 // CloseLobby
@@ -279,7 +282,7 @@ bool read(BufferReader& r, ConnectAccept& m) {
 
 // ConnectReject
 bool valid(const ConnectReject& m) {
-    return enum_in_range(m.reason, RejectReason::LobbyFull, RejectReason::WrongPassword);
+    return enum_in_range(m.reason, RejectReason::LobbyFull, RejectReason::Banned);
 }
 void write(BufferWriter& w, const ConnectReject& m) {
     w.write_u8(std::to_underlying(m.reason));
@@ -405,6 +408,70 @@ bool read(BufferReader& r, Snapshot& m) {
     return true;
 }
 
+// LobbyState
+bool valid(const LobbyState& m) {
+    if (m.members.empty() || m.members.size() > kMaxPlayers || !valid_max_players(m.max_players) ||
+        !enum_in_range(m.phase, LobbyPhase::Waiting, LobbyPhase::Playing)) {
+        return false;
+    }
+    bool host_present = false;
+    for (std::size_t i = 0; i < m.members.size(); ++i) {
+        const auto& p = m.members[i];
+        if (p.player_id == 0 || p.player_id > kMaxPlayers ||
+            !is_valid_text(p.name, kMaxPlayerName)) {
+            return false;
+        }
+        if (i > 0 && p.player_id <= m.members[i - 1].player_id) {
+            return false;  // sorted, no duplicates
+        }
+        host_present = host_present || p.player_id == m.host_id;
+    }
+    return host_present;
+}
+void write(BufferWriter& w, const LobbyState& m) {
+    w.write_u8(m.host_id);
+    w.write_u8(m.max_players);
+    write_bool(w, m.is_private);
+    w.write_u8(std::to_underlying(m.phase));
+    w.write_u8(static_cast<std::uint8_t>(m.members.size()));
+    for (const auto& p : m.members) {
+        w.write_u8(p.player_id);
+        w.write_string(p.name);
+        write_bool(w, p.ready);
+    }
+}
+bool read(BufferReader& r, LobbyState& m) {
+    bool ok = true;
+    m.host_id = r.read_u8();
+    m.max_players = r.read_u8();
+    m.is_private = read_bool(r, ok);
+    m.phase = static_cast<LobbyPhase>(r.read_u8());
+    const std::size_t count = r.read_u8();
+    if (count > kMaxPlayers) {
+        return false;  // checked before allocating
+    }
+    m.members.resize(count);
+    for (auto& p : m.members) {
+        p.player_id = r.read_u8();
+        p.name = r.read_string();
+        p.ready = read_bool(r, ok);
+    }
+    return ok;
+}
+
+// SetReady
+bool valid(const SetReady& /*m*/) {
+    return true;
+}
+void write(BufferWriter& w, const SetReady& m) {
+    write_bool(w, m.ready);
+}
+bool read(BufferReader& r, SetReady& m) {
+    bool ok = true;
+    m.ready = read_bool(r, ok);
+    return ok;
+}
+
 // ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
@@ -502,6 +569,10 @@ std::expected<Message, DecodeError> decode(std::uint8_t type, std::span<const st
             return decode_as<PlayerInput>(payload);
         case MessageType::Snapshot:
             return decode_as<Snapshot>(payload);
+        case MessageType::LobbyState:
+            return decode_as<LobbyState>(payload);
+        case MessageType::SetReady:
+            return decode_as<SetReady>(payload);
     }
     return std::unexpected(DecodeError::UnknownType);
 }

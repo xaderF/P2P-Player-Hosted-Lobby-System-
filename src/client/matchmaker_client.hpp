@@ -64,6 +64,8 @@ class MatchmakerClient {
     void cancel(Request kind);
 
     void set_player_count(std::uint8_t count) noexcept { player_count_ = count; }
+    /// Private lobby: the matchmaker stops listing it at the next heartbeat.
+    void set_unlisted(bool unlisted) noexcept { unlisted_ = unlisted; }
 
     /// Feed every RawPacket; ones not from the matchmaker are ignored.
     void on_raw(const transport::event::RawPacket& packet);
@@ -106,6 +108,7 @@ class MatchmakerClient {
 
     std::optional<std::uint32_t> hosted_;
     std::uint8_t player_count_ = 1;
+    bool unlisted_ = false;
     std::optional<platform::TimePoint> last_heartbeat_;
 
     std::vector<Result> results_;

@@ -60,6 +60,22 @@ class StateSyncTest : public ::testing::Test {
         }
         bob = players[0];
         carol = players[1];
+
+        // Squares stay put until the game starts (Phase 7): ready up, start.
+        for (auto* c : players) {
+            c->app().handle_line("/ready", world.now());
+        }
+        ASSERT_TRUE(world.run_until([&] { return alice->app().lobby()->all_ready(); }, 15s));
+        alice->app().handle_line("/start", world.now());
+        for (auto* c : players) {
+            ASSERT_TRUE(world.run_until(
+                [&] {
+                    const auto* l = c->app().lobby();
+                    return l != nullptr && l->playing();
+                },
+                15s))
+                << c->dump();
+        }
     }
 
     void move(ClientNode& c, std::string_view dirs) {

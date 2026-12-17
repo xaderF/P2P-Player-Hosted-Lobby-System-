@@ -40,6 +40,7 @@ std::vector<Message> samples() {
                   .peer_public = a,
                   .peer_private = b},
         MmHeartbeat{.lobby_id = 5, .player_count = 2},
+        MmHeartbeat{.lobby_id = 5, .player_count = 3, .unlisted = true},
         CloseLobby{.lobby_id = 5},
         MmError{.request_id = 4, .code = MmErrorCode::WrongPassword},
         ConnectRequest{.version = kProtocolVersion, .name = "alice", .password_hash = 7},
@@ -50,6 +51,15 @@ std::vector<Message> samples() {
         PlayerJoined{.player_id = 3, .name = "bob"},
         PlayerLeft{.player_id = 3, .reason = LeaveReason::TimedOut},
         Leave{.reason = LeaveReason::HostClosed},
+        ConnectReject{.reason = RejectReason::Banned},
+        LobbyState{.host_id = 1,
+                   .max_players = 3,
+                   .is_private = true,
+                   .phase = LobbyPhase::Playing,
+                   .members = {{.player_id = 1, .name = "alice", .ready = false},
+                               {.player_id = 3, .name = "bob#2", .ready = true}}},
+        SetReady{.ready = true},
+        SetReady{.ready = false},
     };
 }
 
@@ -138,6 +148,48 @@ TEST(Codec, OutOfRangeFieldsAreInvalid) {
     auto join = *encode(JoinLobby{.lobby_id = 1});
     std::fill(join.begin() + 2, join.begin() + 6, std::byte{0});
     EXPECT_EQ(decode(std::to_underlying(MessageType::JoinLobby), join).error(),
+              DecodeError::InvalidField);
+}
+
+TEST(Codec, LobbyStateIsValidated) {
+    const LobbyState good{.host_id = 1,
+                          .max_players = 4,
+                          .is_private = false,
+                          .phase = LobbyPhase::Waiting,
+                          .members = {{.player_id = 1, .name = "alice", .ready = false},
+                                      {.player_id = 2, .name = "bob", .ready = true}}};
+    EXPECT_TRUE(encode(good).has_value());
+
+    auto bad = good;
+    bad.members.clear();
+    EXPECT_FALSE(encode(bad).has_value()) << "no members (the host is always one)";
+    bad = good;
+    bad.host_id = 3;
+    EXPECT_FALSE(encode(bad).has_value()) << "host not in the roster";
+    bad = good;
+    bad.members[1].player_id = 1;
+    EXPECT_FALSE(encode(bad).has_value()) << "duplicate id";
+    bad = good;
+    std::swap(bad.members[0], bad.members[1]);
+    EXPECT_FALSE(encode(bad).has_value()) << "unsorted";
+    bad = good;
+    bad.members[1].name = "b\x1b[0m";
+    EXPECT_FALSE(encode(bad).has_value()) << "control characters";
+    bad = good;
+    bad.members.push_back({.player_id = 5, .name = "eve", .ready = false});
+    EXPECT_FALSE(encode(bad).has_value()) << "id above kMaxPlayers";
+    bad = good;
+    bad.max_players = 9;
+    EXPECT_FALSE(encode(bad).has_value());
+
+    // Hand-made: phase 2, and a member count past the payload.
+    auto bytes = *encode(good);
+    bytes.at(3) = std::byte{2};
+    EXPECT_EQ(decode(std::to_underlying(MessageType::LobbyState), bytes).error(),
+              DecodeError::InvalidField);
+    EXPECT_FALSE(decode(std::to_underlying(MessageType::LobbyState), test::bytes({1, 4, 0, 0, 200}))
+                     .has_value());
+    EXPECT_EQ(decode(std::to_underlying(MessageType::SetReady), test::bytes({2})).error(),
               DecodeError::InvalidField);
 }
 

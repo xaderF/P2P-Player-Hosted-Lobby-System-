@@ -85,9 +85,10 @@ TEST_F(DirectChatTest, ChatArrivesInOrderOverALossyNetwork) {
     auto& bob = join(kBob, "bob");
     ASSERT_TRUE(joined(bob)) << bob.dump();
 
+    // 4 lines/s: a fast typist, but inside the host's chat budget (5/s).
     for (int i = 0; i < 20; ++i) {
         bob.app().handle_line("msg " + std::to_string(i), world.now());
-        world.run(10ms);
+        world.run(250ms);
     }
     ASSERT_TRUE(world.run_until([&] { return alice.count("<bob> msg") == 20; }, 20s))
         << alice.dump();

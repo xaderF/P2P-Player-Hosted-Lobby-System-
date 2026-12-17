@@ -60,6 +60,8 @@ enum class MessageType : std::uint8_t {
     Punch = 0x37,  ///< Connectionless, peer to peer (hole punching).
     PlayerInput = 0x38,
     Snapshot = 0x39,
+    LobbyState = 0x3A,
+    SetReady = 0x3B,
 };
 
 enum class MmErrorCode : std::uint8_t {
@@ -74,6 +76,7 @@ enum class RejectReason : std::uint8_t {
     LobbyFull = 1,
     VersionMismatch = 2,
     WrongPassword = 3,
+    Banned = 4,  ///< Kicked from this lobby earlier in the session.
 };
 
 enum class LeaveReason : std::uint8_t {
@@ -159,6 +162,8 @@ struct MmHeartbeat {
     static constexpr auto kType = MessageType::MmHeartbeat;
     std::uint32_t lobby_id = 0;
     std::uint8_t player_count = 0;
+    /// Private lobby: left out of LOBBY_LIST, but still joinable by id.
+    bool unlisted = false;
     friend bool operator==(const MmHeartbeat&, const MmHeartbeat&) = default;
 };
 
@@ -287,9 +292,47 @@ struct Snapshot {
     friend bool operator==(const Snapshot&, const Snapshot&) = default;
 };
 
+enum class LobbyPhase : std::uint8_t {
+    Waiting = 0,  ///< Ready-up; squares stay put.
+    Playing = 1,  ///< The host started the game; everyone moves.
+};
+
+struct LobbyMember {
+    std::uint8_t player_id = 0;
+    std::string name{};
+    bool ready = false;
+    friend bool operator==(const LobbyMember&, const LobbyMember&) = default;
+};
+
+/// Host → everyone, whenever anything in it changes: the whole roster and
+/// the lobby's settings. Small (≤ 4 players), so it is always sent whole:
+/// a client can't drift out of step, and new fields don't need new
+/// message types (PLANNING.md §7). PLAYER_JOINED/PLAYER_LEFT remain as
+/// notices for the chat log.
+struct LobbyState {
+    static constexpr auto kType = MessageType::LobbyState;
+    static constexpr auto kChannel = transport::Channel::Reliable;
+    std::uint8_t host_id = 0;
+    std::uint8_t max_players = kMaxPlayers;
+    bool is_private = false;
+    LobbyPhase phase = LobbyPhase::Waiting;
+    std::vector<LobbyMember> members{};  ///< By player id, host included; ≤ kMaxPlayers.
+    friend bool operator==(const LobbyState&, const LobbyState&) = default;
+};
+
+/// Client → host: toggle "ready" (only while the lobby is Waiting).
+/// Host-only actions (kick, privacy, start/reset) have no message: the
+/// host performs them locally, so there is nothing for a client to forge.
+struct SetReady {
+    static constexpr auto kType = MessageType::SetReady;
+    static constexpr auto kChannel = transport::Channel::Reliable;
+    bool ready = false;
+    friend bool operator==(const SetReady&, const SetReady&) = default;
+};
+
 using Message = std::variant<CreateLobby, LobbyCreated, ListLobbies, LobbyList, JoinLobby,
                              Introduce, MmHeartbeat, CloseLobby, MmError, RelayPacket,
                              ConnectRequest, ConnectAccept, ConnectReject, Chat, PlayerJoined,
-                             PlayerLeft, Leave, Punch, PlayerInput, Snapshot>;
+                             PlayerLeft, Leave, Punch, PlayerInput, Snapshot, LobbyState, SetReady>;
 
 }  // namespace p2p::protocol

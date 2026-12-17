@@ -1,6 +1,6 @@
 # P2P Player-Hosted Lobby System
 
-> 🚧 **Under construction.** This README describes the planned scope; ticked boxes are built and tested. Today: reliable UDP, a matchmaker with lobbies, a headless text client that chats over direct or matchmaker-introduced connections, NAT hole punching with a relay fallback, and a host-simulated room of moving squares with snapshot interpolation, shown in an optional raylib window (see [Building and running](#building-and-running)). Lobby features and the full UI are next. Progress and design notes live in [`PLANNING.md`](PLANNING.md).
+> 🚧 **Under construction.** This README describes the planned scope; ticked boxes are built and tested. Today: reliable UDP, a matchmaker with lobbies, a headless text client that chats over direct or matchmaker-introduced connections, NAT hole punching with a relay fallback, a host-simulated room of moving squares with snapshot interpolation, and the full lobby experience (browser, create form, ready-up, start/reset, kick, private lobbies, chat) in an optional raylib window or the headless text client (see [Building and running](#building-and-running)). Resilience work and the netlab test harness are next. Progress and design notes live in [`PLANNING.md`](PLANNING.md).
 
 A from-scratch peer-to-peer multiplayer lobby system written in **C++23 on raw BSD sockets**. No game engine, no networking library: just UDP, a small binary protocol, and a lightweight matchmaking server that helps two players on different home networks find each other and connect directly.
 
@@ -59,8 +59,8 @@ Two executables:
 - [x] **Reliable-over-UDP**: reliable channel for lobby events (join, leave, chat, kick, ready), unreliable sequenced channel for movement
 - [x] **Lobby browser**: host a named lobby (public or password-protected), list and search open lobbies
 - [ ] **NAT traversal**: UDP hole punching between two different home networks, with relay through the matchmaker when punching fails (symmetric NAT). *Built and tested against simulated routers; the real cross-network test is pending.*
-- [ ] **Host authority**: fixed 20 Hz tick, input → simulate → snapshot, host validates actions
-- [ ] **Lobby controls**: ready-up, chat, kick, toggle privacy, start/reset session
+- [x] **Host authority**: fixed 60 Hz simulation with 20 Hz snapshots, input → simulate → snapshot, host validates every message (and host-only actions never go over the wire)
+- [x] **Lobby controls**: ready-up, chat (rate-limited, unique names), kick (with a ban), toggle privacy, start/reset session
 - [ ] **Resilience**: 1 s heartbeat, 5 s timeout, clean disconnects, clients return to the browser if the host drops
 - [ ] **Network simulator**: `--simulate-loss 10 --simulate-lag 120` to show the protocol holds up on bad Wi-Fi
 
@@ -128,14 +128,19 @@ To see the wire format working, run the Phase 1 dev tool in two terminals:
 ./build/debug/src/tools/udp_echo/udp_echo send 127.0.0.1:9000 "hello" 5
 ```
 
-### Headless mode (works now)
+### The window
 
-`peer_client --headless` is a text client: lines you type are chat, and commands start with `/` (`/move l`, `/move stop`, `/where` and `/stats` drive and inspect the room). To get the window, build the `ui` preset, which downloads raylib, and run without `--headless`: the room appears in a window (arrow keys or WASD to move) while chat and lobby commands stay in the terminal until Phase 7.
+Build the `ui` preset (it downloads raylib) and point the client at a matchmaker; everything else happens in the window: pick a name, browse or search lobbies, create one (name, password, 2-4 players), join, ready up, play with the arrow keys or WASD, chat (Enter), and, as host, start/reset, kick, or make the lobby private.
 
 ```bash
 cmake --preset ui && cmake --build --preset ui
-./build/ui/src/client/peer_client --host --name alice
+./build/ui/src/matchmaker/matchmaker --port 9000 &
+./build/ui/src/client/peer_client --matchmaker 127.0.0.1:9000     # run it twice
 ```
+
+### Headless mode
+
+`peer_client --headless` is a text client with the same features: lines you type are chat, and commands start with `/` (`/help` lists them: `/list`, `/create`, `/join`, `/ready`, `/start`, `/reset`, `/kick`, `/private`, `/move`, `/where`, `/stats`, ...).
 
 **Direct connection** (no matchmaker), in two terminals:
 

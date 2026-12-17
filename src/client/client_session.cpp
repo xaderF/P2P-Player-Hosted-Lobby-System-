@@ -66,27 +66,95 @@ void ClientSession::on_message(const protocol::Message& message, platform::TimeP
             } else if constexpr (std::is_same_v<T, protocol::ConnectReject>) {
                 end("host rejected us: " + describe(m.reason), LogLine::Kind::Error, now);
             } else if constexpr (std::is_same_v<T, protocol::Chat>) {
-                log(LogLine::Kind::Chat, format_chat(m.sender_name, m.text));
-            } else if constexpr (std::is_same_v<T, protocol::PlayerJoined>) {
-                roster_[m.player_id] = m.name;
-                if (m.player_id != my_id_ && state_ == State::Joined) {
-                    log(LogLine::Kind::Info,
-                        m.name + (m.player_id == host_id_ ? " (host)" : "") + " is here");
+                if (m.sender_id == 0) {
+                    log(LogLine::Kind::Error, "host: " + m.text);  // a notice, not a player
+                } else {
+                    log(LogLine::Kind::Chat, format_chat(m.sender_name, m.text));
                 }
+            } else if constexpr (std::is_same_v<T, protocol::LobbyState>) {
+                on_lobby_state(m);
             } else if constexpr (std::is_same_v<T, protocol::PlayerLeft>) {
-                const auto it = roster_.find(m.player_id);
-                if (it != roster_.end()) {
-                    log(LogLine::Kind::Info, it->second + " left (" + describe(m.reason) + ")");
-                    roster_.erase(it);
+                // Arrives just before the LOBBY_STATE without them, so the
+                // name is still known.
+                if (const auto* member = lobby_.find(m.player_id)) {
+                    log(LogLine::Kind::Info,
+                        m.reason == protocol::LeaveReason::Kicked
+                            ? member->name + " was kicked by the host"
+                            : member->name + " left (" + describe(m.reason) + ")");
                 }
             } else if constexpr (std::is_same_v<T, protocol::Snapshot>) {
                 interp_.add(m, now);
             } else if constexpr (std::is_same_v<T, protocol::Leave>) {
                 host_said_goodbye_ = true;
-                end("host left: " + describe(m.reason), LogLine::Kind::Info, now);
+                if (m.reason == protocol::LeaveReason::Kicked) {
+                    kicked_ = true;
+                    end("you were kicked by the host", LogLine::Kind::Error, now);
+                } else {
+                    end("host left: " + describe(m.reason), LogLine::Kind::Info, now);
+                }
             }
+            // PLAYER_JOINED is no longer sent: joins show up in LOBBY_STATE.
         },
         message);
+}
+
+void ClientSession::on_lobby_state(const protocol::LobbyState& state) {
+    auto next = LobbyModel::from_message(state);
+    if (state_ != State::Joined) {
+        lobby_ = std::move(next);
+        return;
+    }
+    const bool first = !have_lobby_;
+    have_lobby_ = true;
+
+    if (first && my_id_) {
+        if (const auto* me = next.find(*my_id_); me != nullptr && me->name != name_) {
+            log(LogLine::Kind::Info,
+                "the name '" + name_ + "' was taken here; you are '" + me->name + "'");
+        }
+    }
+    for (const auto& m : next.members()) {
+        if (m.player_id == my_id_) {
+            continue;
+        }
+        const auto* before = lobby_.find(m.player_id);
+        if (first || before == nullptr) {
+            log(LogLine::Kind::Info,
+                m.name + (m.player_id == next.host_id() ? " (host)" : "") + " is here");
+        } else if (before->ready != m.ready && next.phase() == protocol::LobbyPhase::Waiting &&
+                   lobby_.phase() == protocol::LobbyPhase::Waiting) {
+            log(LogLine::Kind::Info, m.name + (m.ready ? " is ready" : " is no longer ready"));
+        }
+    }
+    if (!first && next.phase() != lobby_.phase()) {
+        log(LogLine::Kind::Info, next.playing()
+                                     ? "the host started the game: move with the arrow keys"
+                                     : "back to the lobby: ready up for the next round");
+    } else if (first && next.playing()) {
+        log(LogLine::Kind::Info, "a game is in progress: move with the arrow keys");
+    }
+    if (!first && next.is_private() != lobby_.is_private()) {
+        log(LogLine::Kind::Info,
+            next.is_private() ? "the lobby is now private" : "the lobby is now public");
+    }
+    lobby_ = std::move(next);
+}
+
+bool ClientSession::set_ready(bool ready, platform::TimePoint now) {
+    if (state_ != State::Joined) {
+        return false;
+    }
+    return protocol::send(endpoint_, host_, protocol::SetReady{.ready = ready}, now);
+}
+
+bool ClientSession::ready() const {
+    const auto* me = my_id_ ? lobby_.find(*my_id_) : nullptr;
+    return me != nullptr && me->ready;
+}
+
+std::string ClientSession::my_name() const {
+    const auto* me = my_id_ ? lobby_.find(*my_id_) : nullptr;
+    return me != nullptr ? me->name : name_;
 }
 
 bool ClientSession::send_chat(std::string_view text, platform::TimePoint now) {
@@ -124,9 +192,9 @@ void ClientSession::send_input(platform::TimePoint now) {
 RoomView ClientSession::room_view(platform::TimePoint now) {
     RoomView view;
     for (const auto& p : interp_.sample(now)) {
-        const auto it = roster_.find(p.id);
+        const auto* member = lobby_.find(p.id);
         view.push_back({.id = p.id,
-                        .name = it != roster_.end() ? it->second : "?",
+                        .name = member != nullptr ? member->name : "?",
                         .x = p.x,
                         .y = p.y,
                         .is_me = my_id_ == p.id,
@@ -147,14 +215,18 @@ void ClientSession::leave(platform::TimePoint now) {
 
 std::vector<std::string> ClientSession::player_names() const {
     std::vector<std::string> names;
-    for (const auto& [id, name] : roster_) {
-        names.push_back(name + (id == host_id_ ? " (host)" : "") + (id == my_id_ ? " (you)" : ""));
+    for (const auto& m : lobby_.members()) {
+        names.push_back(m.name + (m.player_id == lobby_.host_id() ? " (host)" : "") +
+                        (m.ready && !lobby_.playing() ? " (ready)" : "") +
+                        (m.player_id == my_id_ ? " (you)" : ""));
     }
     return names;
 }
 
 void ClientSession::end(std::string why, LogLine::Kind kind, platform::TimePoint now) {
     state_ = State::Ended;
+    end_reason_ = why;
+    end_kind_ = kind;
     endpoint_.disconnect(host_, now);  // no-op if the connection is already gone
     log(kind, std::move(why));
 }

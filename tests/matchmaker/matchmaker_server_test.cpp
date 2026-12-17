@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -153,6 +154,29 @@ TEST_F(MatchmakerServerTest, HeartbeatsKeepLobbyAliveAndSilenceExpiresIt) {
     now += 15s;
     server.sweep(now);
     EXPECT_EQ(server.lobbies().size(), 0U);
+}
+
+TEST_F(MatchmakerServerTest, UnlistedLobbiesAreHiddenButJoinable) {
+    const auto id = create_lobby("secret");
+    request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 1, .unlisted = true});
+    request(kJoiner, pr::ListLobbies{.request_id = 7});
+    const auto lists = sent_of<pr::LobbyList>();
+    ASSERT_EQ(lists.size(), 1U);
+    for (const auto& l : lists[0].second.lobbies) {
+        EXPECT_NE(l.name, "secret");
+    }
+    sent.clear();
+
+    request(kJoiner, pr::JoinLobby{.request_id = 8, .lobby_id = id});
+    EXPECT_EQ(sent_of<pr::Introduce>().size(), 2U) << "an invite by id still works";
+    sent.clear();
+
+    request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 2, .unlisted = false});
+    request(kJoiner, pr::ListLobbies{.request_id = 9});
+    const auto again = sent_of<pr::LobbyList>();
+    ASSERT_EQ(again.size(), 1U);
+    EXPECT_TRUE(std::ranges::any_of(again[0].second.lobbies,
+                                    [](const auto& l) { return l.name == "secret"; }));
 }
 
 TEST_F(MatchmakerServerTest, OnlyTheHostCanHeartbeatOrClose) {

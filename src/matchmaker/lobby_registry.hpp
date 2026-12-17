@@ -24,6 +24,7 @@ struct Lobby {
     std::uint8_t max_players = 0;
     std::uint8_t player_count = 1;
     std::uint32_t password_hash = 0;  ///< 0 = open.
+    bool unlisted = false;            ///< Private: joinable by id, not listed.
     platform::TimePoint last_heartbeat{};
 };
 
@@ -45,7 +46,8 @@ class LobbyRegistry {
     [[nodiscard]] Lobby* find_by_host(const platform::Address& host_public);
     bool remove(std::uint32_t id);
 
-    /// Lobbies whose name contains `search` (ASCII case-insensitive), sorted
+    /// Listed lobbies (not `unlisted`) whose name contains `search` (ASCII
+    /// case-insensitive), sorted
     /// by name then id, split into pages of `page_size`. An out-of-range
     /// page returns an empty list with the real page_count.
     [[nodiscard]] Page list(std::string_view search, std::uint8_t page,

@@ -1,7 +1,8 @@
 #pragma once
 
 // A player's side of a lobby: connect to the host, introduce yourself, then
-// send chat and mirror what the host broadcasts.
+// send chat, input and "ready", and mirror what the host broadcasts: the
+// LobbyModel from LOBBY_STATE, positions from snapshots.
 
 #include <cstdint>
 #include <map>
@@ -10,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "client/lobby_model.hpp"
 #include "client/log.hpp"
 #include "client/room_view.hpp"
 #include "game/interpolator.hpp"
@@ -39,6 +41,12 @@ class ClientSession {
 
     bool send_chat(std::string_view text, platform::TimePoint now);
 
+    /// Asks the host to mark us (un)ready. The host decides; our copy
+    /// changes when its LOBBY_STATE arrives. False if not joined.
+    bool set_ready(bool ready, platform::TimePoint now);
+    /// Our ready flag as the host last told us.
+    [[nodiscard]] bool ready() const;
+
     /// Buttons held now. Sent at once when they change, then every
     /// kInputInterval while joined (inputs are unreliable: the state is
     /// resent, so a lost packet only delays it).
@@ -60,9 +68,18 @@ class ClientSession {
     [[nodiscard]] const platform::Address& host() const noexcept { return host_; }
     [[nodiscard]] std::optional<std::uint8_t> player_id() const noexcept { return my_id_; }
     [[nodiscard]] std::vector<std::string> player_names() const;
+    /// The host's lobby, as of its last LOBBY_STATE (empty until then).
+    [[nodiscard]] const LobbyModel& lobby() const noexcept { return lobby_; }
+    /// Our name as the host assigned it (it may add "#2").
+    [[nodiscard]] std::string my_name() const;
+    /// Why the session ended, for the lobby browser's banner.
+    [[nodiscard]] const std::string& end_reason() const noexcept { return end_reason_; }
+    [[nodiscard]] LogLine::Kind end_kind() const noexcept { return end_kind_; }
+    [[nodiscard]] bool kicked() const noexcept { return kicked_; }
 
   private:
     void on_message(const protocol::Message& message, platform::TimePoint now);
+    void on_lobby_state(const protocol::LobbyState& state);
     void end(std::string why, LogLine::Kind kind, platform::TimePoint now);
     void log(LogLine::Kind kind, std::string text) const;
 
@@ -75,8 +92,12 @@ class ClientSession {
     State state_ = State::Connecting;
     std::optional<std::uint8_t> my_id_;
     std::uint8_t host_id_ = 0;
-    std::map<std::uint8_t, std::string> roster_;  ///< id → name
+    LobbyModel lobby_;
+    bool have_lobby_ = false;
     bool host_said_goodbye_ = false;
+    bool kicked_ = false;
+    std::string end_reason_;
+    LogLine::Kind end_kind_ = LogLine::Kind::Info;
 
     void send_input(platform::TimePoint now);
     std::uint8_t buttons_ = 0;

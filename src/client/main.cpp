@@ -1,6 +1,9 @@
 // peer_client: the player app. --headless is the text client; without it,
-// builds configured with P2P_BUILD_UI open a raylib window showing the room
-// (commands and chat still go through the terminal until Phase 7).
+// builds configured with P2P_BUILD_UI open the raylib window: lobby browser,
+// create form, connecting screen and room, all driven by mouse and keyboard.
+// The terminal keeps working alongside it (commands, log output).
+//
+//   peer_client --matchmaker 1.2.3.4:9000                    (the window)
 //
 //   peer_client --headless --host --name alice
 //   peer_client --headless --connect 127.0.0.1:7777 --name bob
@@ -38,7 +41,18 @@ namespace {
 using namespace std::chrono_literals;
 using namespace p2p;
 
+#ifdef P2P_WITH_UI
+/// What the window's chat panel shows.
+client::ui::LogHistory g_history;
+#endif
+
 void print(const client::LogLine& line) {
+#ifdef P2P_WITH_UI
+    g_history.push_back(line);
+    if (g_history.size() > client::ui::kLogHistory) {
+        g_history.pop_front();
+    }
+#endif
     switch (line.kind) {
         case client::LogLine::Kind::Chat:
             std::cout << line.text;
@@ -52,29 +66,6 @@ void print(const client::LogLine& line) {
     }
     std::cout << std::endl;  // flush every line: output is often piped
 }
-
-#ifdef P2P_WITH_UI
-/// The window's status bar: who we are, where we are, how the link is.
-client::ui::Status status_of(client::App& app, const transport::Endpoint& endpoint,
-                             const std::string& name) {
-    client::ui::Status s{.title = name, .detail = {}, .in_room = app.in_room()};
-    if (const auto* host = app.host_session()) {
-        s.title += " - hosting, " + std::to_string(host->player_count()) + " in the room";
-        s.detail = "you are the host";
-    } else if (const auto* client = app.client_session()) {
-        s.title += app.in_room() ? " - in the room" : " - connecting...";
-        if (const auto* conn = endpoint.connection(client->host())) {
-            const auto rtt =
-                std::chrono::duration_cast<std::chrono::milliseconds>(conn->rtt()).count();
-            s.detail = "rtt " + std::to_string(rtt) + " ms";
-        }
-    } else {
-        s.title += app.state() == client::App::State::Punching ? " - punching through..."
-                                                               : " - lobby browser";
-    }
-    return s;
-}
-#endif
 
 int run(const client::Options& options) {
     const std::uint16_t port = options.port.value_or(options.host ? client::kDefaultHostPort : 0);
@@ -199,20 +190,21 @@ int run(const client::Options& options) {
     if (gui) {
 #ifdef P2P_WITH_UI
         // raylib paces frames (60 fps), so poll without blocking.
-        client::ui::open_window("peer_client - " + options.name);
+        client::ui::Window window{"P2P lobby"};
         std::uint8_t held = 0;
-        while (!client::ui::close_requested() && pump(0ms)) {
+        while (!window.close_requested() && pump(0ms)) {
             const auto now = clock.now();
-            if (const auto buttons = client::ui::held_buttons(); buttons != held) {
+            for (const auto& action : window.frame(app, endpoint, g_history, now)) {
+                client::apply(app, action, now);
+            }
+            if (const auto buttons = window.held_buttons(); buttons != held) {
                 held = buttons;
                 app.set_buttons(held, now);
             }
-            client::ui::draw_frame(app.room_view(now), status_of(app, endpoint, options.name));
         }
         if (!app.finished()) {
             app.shutdown(clock.now());  // window closed
         }
-        client::ui::close_window();
 #endif
     } else {
         // Sleep until a packet or keystroke arrives, or the transport next

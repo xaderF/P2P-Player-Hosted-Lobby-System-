@@ -1,8 +1,8 @@
 #pragma once
 
-// The peer client's top-level state machine (PLANNING.md §2.3), driven by
-// text commands. Headless mode feeds it stdin; the Phase 6 UI will call the
-// same entry points.
+// The peer client's top-level state machine (PLANNING.md §2.3). Headless
+// mode feeds it text commands (handle_line); the raylib UI calls the typed
+// methods below, which the commands use too, so both behave the same.
 //
 //   Idle ──/create──► Hosting
 //   Idle ──/join────► Joining ──INTRODUCE──► Punching ──direct / relay──► InRoom
@@ -68,6 +68,29 @@ class App {
     /// One line of input: a /command or a chat message.
     void handle_line(std::string_view line, platform::TimePoint now);
 
+    // --- Typed actions (the UI's entry points). Errors go to the log and
+    // to notice().
+
+    /// LIST_LOBBIES. `announce`: print the result (the UI refreshes quietly
+    /// and reads lobbies() instead).
+    void list(std::string_view search, platform::TimePoint now, bool announce = true);
+    void create(std::string_view lobby_name, std::string_view password, std::uint8_t max_players,
+                platform::TimePoint now);
+    void join(std::uint32_t lobby_id, std::string_view password, platform::TimePoint now);
+    /// Leave (or close) the lobby, or cancel a join in progress.
+    void leave(platform::TimePoint now);
+    /// A chat line from us.
+    void say(std::string_view text, platform::TimePoint now);
+    /// Rename yourself; only outside a lobby. False (and an error) if invalid.
+    bool set_name(std::string_view name);
+    /// Client: ask the host to flip our ready flag.
+    void toggle_ready(platform::TimePoint now);
+    // Host only:
+    void kick(std::string_view player_name, platform::TimePoint now);
+    void set_private(bool is_private, platform::TimePoint now);
+    void start_game(platform::TimePoint now);
+    void reset_game(platform::TimePoint now);
+
     void on_event(const transport::Event& event, platform::TimePoint now);
 
     /// Matchmaker retries/heartbeats and session housekeeping.
@@ -96,6 +119,27 @@ class App {
         return client_ ? &*client_ : nullptr;
     }
 
+    [[nodiscard]] const std::string& name() const noexcept { return config_.name; }
+    [[nodiscard]] bool has_matchmaker() const noexcept { return mm_.has_value(); }
+    /// The lobby we host or are in (nullptr outside one, or before the
+    /// host's first LOBBY_STATE arrives).
+    [[nodiscard]] const LobbyModel* lobby() const noexcept;
+    [[nodiscard]] bool is_host() const noexcept { return host_.has_value(); }
+    /// The matchmaker id of our lobby (to invite people to a private one).
+    [[nodiscard]] std::optional<std::uint32_t> lobby_id() const noexcept { return lobby_id_; }
+    [[nodiscard]] const std::string& lobby_name() const noexcept { return lobby_name_; }
+    /// The latest lobby list from the matchmaker.
+    [[nodiscard]] const std::optional<protocol::LobbyList>& lobbies() const noexcept {
+        return lobbies_;
+    }
+    /// Why we last ended up back in the browser (kicked, rejected, host
+    /// closed, join failed...), for the browser's banner. Cleared on
+    /// entering a lobby.
+    [[nodiscard]] const std::optional<LogLine>& notice() const noexcept { return notice_; }
+    void clear_notice() noexcept { notice_.reset(); }
+    /// "direct" or "relayed" for a peer's address.
+    [[nodiscard]] std::string path_to(const platform::Address& peer) const;
+
   private:
     void cmd_help();
     void cmd_list(std::string_view args, platform::TimePoint now);
@@ -106,6 +150,9 @@ class App {
     void cmd_move(std::string_view args, platform::TimePoint now);
     void cmd_where(platform::TimePoint now);
     void cmd_stats();
+    void cmd_private(std::string_view args, platform::TimePoint now);
+    bool require_host();
+    void entered_lobby();
 
     void handle_matchmaker_results(platform::TimePoint now);
     void on_listed(const protocol::LobbyList& list, platform::TimePoint now);
@@ -114,8 +161,6 @@ class App {
     void on_punch(const transport::event::RawPacket& raw);
     void tick_punchers(platform::TimePoint now);
     void connect_relayed(platform::TimePoint now);
-    /// "direct" or "relayed" for a peer's address.
-    [[nodiscard]] std::string path_to(const platform::Address& peer) const;
     void forget_join();
 
     void start_hosting(std::uint32_t password_hash);
@@ -136,8 +181,13 @@ class App {
     State state_ = State::Idle;
     bool finished_ = false;
 
-    /// Set while hosting a listed lobby (for messages).
+    /// The lobby's name and matchmaker id: ours while hosting a listed
+    /// lobby, or the one we joined.
     std::string lobby_name_;
+    std::optional<std::uint32_t> lobby_id_;
+    std::optional<protocol::LobbyList> lobbies_;
+    bool announce_list_ = true;
+    mutable std::optional<LogLine> notice_;  ///< Set by error() too.
 
     /// "/join <name>" first lists lobbies matching the name, then joins.
     struct JoinByName {
