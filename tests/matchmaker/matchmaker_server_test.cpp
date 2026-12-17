@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "protocol/codec.hpp"
+#include "wire/header.hpp"
 
 namespace p2p::matchmaker {
 namespace {
@@ -193,6 +194,123 @@ TEST_F(RateLimitedServerTest, FloodIsDroppedSilently) {
     EXPECT_EQ(sent_of<pr::LobbyList>().size(), 3U);
     EXPECT_EQ(server.stats().rate_limited, 47U);
     EXPECT_TRUE(sent_of<pr::MmError>().empty()) << "no error replies to a flooder";
+}
+
+TEST_F(RateLimitedServerTest, HeartbeatsHaveTheirOwnBudget) {
+    // Many hosts behind one public IP: their heartbeats must not eat the
+    // request budget, or be eaten by it.
+    const auto id = create_lobby();
+    for (int i = 0; i < 10; ++i) {
+        request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 1});
+    }
+    EXPECT_EQ(server.stats().rate_limited, 0U);
+    request(kHost, pr::ListLobbies{.request_id = 9});  // the request budget is untouched
+    EXPECT_EQ(sent_of<pr::LobbyList>().size(), 1U);
+}
+
+// --- relay (PLANNING.md §3, Phase 5) ---------------------------------------------
+
+/// A connection packet, as a peer would hand it to the relay.
+std::vector<std::byte> peer_packet(std::uint8_t tag) {
+    std::vector<std::byte> out(wire::kHeaderSize + 1);
+    wire::BufferWriter w{out};
+    wire::write_header(w, wire::PacketHeader{.type = 0x02, .salt = 1});
+    w.write_u8(tag);
+    return out;
+}
+
+class RelayTest : public MatchmakerServerTest {
+  protected:
+    /// Joins kJoiner to a lobby hosted by kHost, which allows the pair to relay.
+    void introduce() {
+        const auto id = create_lobby();
+        request(kJoiner, pr::JoinLobby{.request_id = 2, .lobby_id = id});
+        sent.clear();
+    }
+    void relay(const Address& from, const Address& to, std::uint8_t tag) {
+        request(from, pr::RelayPacket{.peer = to, .packet = peer_packet(tag)});
+    }
+};
+
+TEST_F(RelayTest, ForwardsBetweenIntroducedPeersInBothDirections) {
+    introduce();
+    relay(kJoiner, kHost, 1);
+    relay(kHost, kJoiner, 2);
+
+    const auto out = sent_of<pr::RelayPacket>();
+    ASSERT_EQ(out.size(), 2U);
+    EXPECT_EQ(out[0].first, kHost);
+    EXPECT_EQ(out[0].second.peer, kJoiner);  // rewritten: the receiver learns the sender
+    EXPECT_EQ(out[0].second.packet, peer_packet(1));
+    EXPECT_EQ(out[1].first, kJoiner);
+    EXPECT_EQ(out[1].second.peer, kHost);
+    EXPECT_EQ(server.stats().relayed, 2U);
+    EXPECT_EQ(server.relay_pairs(), 1U);
+}
+
+TEST_F(RelayTest, RefusesPeersThatWereNeverIntroduced) {
+    introduce();
+    const Address stranger = Address::from_octets(192, 0, 2, 1, 1111);
+    relay(stranger, kHost, 1);  // would make us an open proxy
+    relay(kJoiner, stranger, 2);
+    EXPECT_TRUE(sent_of<pr::RelayPacket>().empty());
+    EXPECT_EQ(server.stats().relay_denied, 2U);
+}
+
+TEST_F(RelayTest, RelayTrafficDoesNotUseTheRequestBudget) {
+    introduce();
+    for (int i = 0; i < 100; ++i) {
+        relay(kJoiner, kHost, static_cast<std::uint8_t>(i));
+    }
+    EXPECT_EQ(sent_of<pr::RelayPacket>().size(), 100U);
+    EXPECT_EQ(server.stats().rate_limited, 0U);
+}
+
+TEST_F(RelayTest, IdlePairsAreForgotten) {
+    introduce();
+    now += 29s;
+    relay(kJoiner, kHost, 1);  // traffic refreshes the pair
+    now += 29s;
+    server.sweep(now);
+    EXPECT_EQ(server.relay_pairs(), 1U);
+    now += 31s;
+    server.sweep(now);
+    EXPECT_EQ(server.relay_pairs(), 0U);
+    sent.clear();
+    relay(kJoiner, kHost, 2);
+    EXPECT_TRUE(sent_of<pr::RelayPacket>().empty());
+}
+
+TEST_F(RelayTest, MalformedEnvelopesAreDropped) {
+    introduce();
+    const std::array<std::byte, 3> junk{};
+    server.handle(kJoiner, std::to_underlying(pr::MessageType::Relay), junk, now);
+    EXPECT_TRUE(sent.empty());
+    EXPECT_EQ(server.stats().invalid, 1U);
+}
+
+TEST(MatchmakerRelayCapacity, FullPairTableEvictsTheStalest) {
+    std::vector<std::pair<Address, pr::Message>> sent;
+    MatchmakerServer server{MatchmakerConfig{.max_relay_pairs = 2},
+                            [&](const Address& to, const pr::Message& m) { sent.emplace_back(to, m); },
+                            nullptr, 1};
+    TimePoint now{};
+    auto join = [&](std::uint8_t n) {
+        const Address host = Address::from_octets(203, 0, 113, n, 7777);
+        const Address joiner = Address::from_octets(198, 51, 100, n, 5000);
+        server.handle(host, std::to_underlying(pr::MessageType::CreateLobby),
+                      *pr::encode(pr::CreateLobby{.request_id = 1, .name = "l" + std::to_string(n),
+                                                  .max_players = 4}),
+                      now);
+        const auto id = std::get<pr::LobbyCreated>(sent.back().second).lobby_id;
+        server.handle(joiner, std::to_underlying(pr::MessageType::JoinLobby),
+                      *pr::encode(pr::JoinLobby{.request_id = 2, .lobby_id = id}), now);
+        now += 1s;
+    };
+    join(1);
+    join(2);
+    join(3);
+    EXPECT_EQ(server.relay_pairs(), 2U);
 }
 
 TEST(MatchmakerServerCapacity, FullServerRefusesNewLobbies) {

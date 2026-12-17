@@ -172,7 +172,7 @@ loop:
   actions = ui.draw(models)  → session.handle(actions)
 ```
 
-The order matters: handle incoming events *before* `endpoint.update()`, so replies queued while handling them go out in the same pass and carry the acks. `peer_client` currently calls `update()` first, which adds up to one loop pass (10 ms) to every request/reply round trip. It also wakes every 10 ms even when idle, where the timeout above would let it sleep until the next resend, heartbeat or tick. Both fixes are in Phase 5's pre-work.
+The order matters: handle incoming events *before* `endpoint.update()`, so replies queued while handling them go out in the same pass and carry the acks, then handle the events `update()` itself produced (timeouts) in the same pass. `peer_client` sleeps in `poll()` until `Endpoint::next_deadline()` (the earliest Hello, resend, ack, heartbeat, timeout or simulated-delay release), capped at 100 ms for the app's coarse timers. Before Phase 5 it called `update()` first and woke every 10 ms.
 
 ### 2.5 Data flow: from a key press to every screen
 
@@ -214,7 +214,7 @@ CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, and `
 
 ## 3. Protocol spec (draft)
 
-### Header (12 bytes, network byte order)
+### Header (16 bytes, network byte order)
 | Offset | Size | Field | Notes |
 |---|---|---|---|
 | 0 | 2 | magic | `0x50 0x32` ("P2"). Drop anything that doesn't match. |
@@ -223,18 +223,21 @@ CMake builds static libraries `p2p_platform`, `p2p_wire`, `p2p_transport`, and `
 | 4 | 2 | seq | Per-connection, wraps around. Compare with `seq_greater_than()` (RFC 1982 serial-number arithmetic). |
 | 6 | 2 | ack | Most recent seq received from the remote side |
 | 8 | 4 | ack_bits | Bit *n* set means `ack - 1 - n` was also received |
-| 12 | … | payload | Max total packet size of ~1200 B to stay under typical MTU |
+| 12 | 4 | salt | Connection salt (below). 0 on connectionless packets |
+| 16 | … | payload | Max total packet size of ~1200 B to stay under typical MTU |
 
 > Note: the original outline had only `seq` and `ack_bitfield`. A bitfield needs an `ack` base sequence to be relative to, so that field was added.
 
-**Planned for Phase 5: a 4-byte connection salt.** This was originally a "later" item for anti-spoofing, but it's also needed for correctness. Today a connection is identified only by the peer's IP:port. If a peer crashes and comes back on the same address within 5 s (easy behind a NAT that reuses the mapping), the old connection's ack window falsely acks the new peer's packets, its reliable messages are dropped as duplicates, and neither side ever times out because both keep hearing each other. (Reproduced on 2026-12-16: 0 messages delivered over 30 s, and the sender saw none pending.)
+**Connection salt (built in Phase 5).** This was originally a "later" item for anti-spoofing, but it's also needed for correctness. Today a connection is identified only by the peer's IP:port. If a peer crashes and comes back on the same address within 5 s (easy behind a NAT that reuses the mapping), the old connection's ack window falsely acks the new peer's packets, its reliable messages are dropped as duplicates, and neither side ever times out because both keep hearing each other. (Reproduced on 2026-12-16: 0 messages delivered over 30 s, and the sender saw none pending.)
 
 Sketch:
 - The connecting side picks a random non-zero `salt` and sends it in every Hello.
-- The accepting side echoes it. Every later packet in both directions carries it (header grows to 16 bytes, or the salt goes in the first 4 payload bytes of every connection packet; pick one and log it).
+- The accepting side adopts it. Every packet in both directions carries it in the header's `salt` field (the header grew from 12 to 16 bytes).
 - A packet whose salt doesn't match the connection's is dropped and counted.
 - A Hello from a known address with a *new* salt replaces the old connection: emit `Disconnected{Replaced}` for the old one, then `Connected` for the new one.
 - The connecting side stays `Connecting` until it receives a packet echoing its own salt, so stale packets from an old connection can't complete the handshake.
+
+Built as sketched: `Connection` drops wrong-salt packets (`stats().wrong_salt`), `Endpoint` replaces a connection on a new-salt Hello (`stats().replaced`). Tests: `EndpointTest.PeerRestartingOnSameAddressGetsAFreshConnection`, `DirectChatTest.PlayerRestartingOnTheSamePortCanRejoin`. Known gap: a Hello from an *old* salt delayed by seconds could still replace a newer connection; real networks don't hold packets that long.
 
 As a bonus, an off-path attacker who spoofs a player's source address can no longer inject `LEAVE` or `CHAT` without also guessing the salt.
 
@@ -376,12 +379,15 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 ### Phase 5: NAT traversal and relay (in progress)
 
 **Pre-work: fixes from the 2026-12-16 review.** Do these first: the first two block NAT traversal directly. Each gets a regression test.
-- [ ] Connection salt (§3): fixes silent message loss when a peer reconnects from the same address. Regression test: the restart scenario in `endpoint_test.cpp`
-- [ ] Send the real LAN IP as the private candidate, not `0.0.0.0` (§3, NAT traversal flow)
-- [ ] `/leave` while joining cancels the pending matchmaker `JOIN`. Today it keeps retrying, and a late failure moves `App` to `Idle` even if the user has since started hosting. Only handle a join failure while in `Joining`
-- [ ] Join deadline on the host: a connection that hasn't sent `CONNECT_REQUEST` within 5 s is dropped. Today a Hello followed by keep-alives holds one of the 8 connection slots forever
-- [ ] Main loop: handle events before `endpoint.update()`, and sleep until the next deadline instead of waking every 10 ms (§2.4)
-- [ ] Re-register the lobby automatically when the matchmaker says it no longer knows it (matchmaker restart), instead of asking the user to `/create` again
+- [x] Connection salt (§3): fixes silent message loss when a peer reconnects from the same address. Header is now 16 bytes
+- [x] Send the real LAN IP as the private candidate, not `0.0.0.0` (`platform::private_candidate`)
+- [x] `/leave` while joining cancels the pending matchmaker `JOIN` (and the name lookup); a join failure is only handled while in `Joining`
+- [x] Join deadline on the host: a connection that hasn't sent `CONNECT_REQUEST` within 5 s is dropped (`HostSession::kJoinDeadline`)
+- [x] Main loop: handle events before `endpoint.update()`, and sleep until `Endpoint::next_deadline()` instead of waking every 10 ms (§2.4)
+- [x] Re-register the lobby automatically when the matchmaker says it no longer knows it; a failed re-register keeps the room running
+- [x] Also: `NetSim` keeps oversize packets detectable; the whole tree passes the CI `clang-format` check again (5 files from the Phase 5 groundwork commit didn't)
+
+*(Pre-work done 2026-12-16: 213 tests pass in Debug and Release on Apple Clang, up from 188.)*
 
 **Traversal.**
 - [x] `PUNCH` and `RELAY` messages in the codec
@@ -492,7 +498,7 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - [x] ~~Is `std::expected` available on the target compilers?~~ Yes, in C++23 mode on Apple Clang 16 and GCC 14. It isn't available in C++20 mode, so the build uses C++23.
 - [ ] **Password handling:** is hashing with a lobby-specific salt enough for the demo? The code doesn't salt today: `protocol/password.hpp` is a plain FNV-1a of the password, so the same password gives the same hash in every lobby. Options: (a) accept that and close the question, since §6 already says this isn't security; or (b) hash `lobby name + password`, which costs one line on each side and stops a sniffed hash working in other lobbies.
 - [ ] **Roster updates: `LOBBY_STATE` or incremental messages?** §3 plans one full `LOBBY_STATE` message, but the code sends `PLAYER_JOINED` / `PLAYER_LEFT`. Before Phase 7 adds ready flags, privacy and kicks, pick one. Suggestion: send the full `LOBBY_STATE` on every change (at most 4 players, so it's tiny), because one message can't get out of step and new fields don't need new message types. Keep `PLAYER_JOINED`/`PLAYER_LEFT` only if you want join and leave notices with a reason in the chat log.
-- [ ] **Header size for the salt:** grow the header to 16 bytes, or put the salt at the start of each connection packet's payload? Growing the header is cleaner, but it changes the documented 12-byte layout and every header test.
+- [x] ~~**Header size for the salt:**~~ Grew the header to 16 bytes (see the decision log).
 
 ---
 
@@ -528,3 +534,6 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-16 | The private candidate's IP comes from `local_address_toward(matchmaker)`, not the bound socket | A socket bound to `0.0.0.0` reports `0.0.0.0`, which `Puncher` skips, so the same-LAN path was never tried |
 | 2026-12-16 | Phase 5 starts with the review fixes, each with a regression test | Two of them block NAT traversal directly, and they're cheaper to fix before `Puncher` and `RelayIo` are connected to `App` |
 | 2026-12-16 | NAT behavior gets modeled in the in-memory test network | Punching and relay fallback can then be tested in CI; real cross-network tests stay manual |
+| 2026-12-16 | The salt lives in the header (16 bytes), not the payload | One check in one place for every connection packet; connectionless packets carry 0. Costs 4 bytes per packet |
+| 2026-12-16 | A Hello with a new salt from a known address replaces the connection (`CloseReason::Replaced`) | A restarted peer gets a clean connection at once instead of waiting 5 s for the ghost to time out |
+| 2026-12-16 | The main loop handles events before `update()`, and sleeps until `Endpoint::next_deadline()` (max 100 ms) | Replies go out in the same pass, and the client stops waking 100 times a second when idle |

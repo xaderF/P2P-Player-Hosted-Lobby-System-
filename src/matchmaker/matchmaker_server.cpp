@@ -18,6 +18,7 @@ MatchmakerServer::MatchmakerServer(MatchmakerConfig config, SendFn send, LogFn l
       log_{std::move(log)},
       registry_{seed},
       limiter_{config.rate},
+      heartbeat_limiter_{config.heartbeat_rate},
       relay_limiter_{config.relay_rate} {}
 
 void MatchmakerServer::handle(const platform::Address& from, std::uint8_t type,
@@ -28,7 +29,8 @@ void MatchmakerServer::handle(const platform::Address& from, std::uint8_t type,
     }
 
     ++stats_.requests;
-    if (!limiter_.allow(from.ip(), now)) {
+    const bool heartbeat = type == std::to_underlying(protocol::MessageType::MmHeartbeat);
+    if (!(heartbeat ? heartbeat_limiter_ : limiter_).allow(from.ip(), now)) {
         ++stats_.rate_limited;
         return;  // silently: never amplify traffic towards a flooder
     }
@@ -61,6 +63,7 @@ void MatchmakerServer::sweep(platform::TimePoint now) {
         log("lobby " + std::to_string(lobby.id) + " '" + lobby.name + "' expired (no heartbeat)");
     }
     limiter_.prune(now);
+    heartbeat_limiter_.prune(now);
     relay_limiter_.prune(now);
     std::erase_if(relay_pairs_,
                   [&](const auto& entry) { return now - entry.second >= config_.relay_idle_ttl; });

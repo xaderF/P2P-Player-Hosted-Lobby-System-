@@ -38,7 +38,9 @@ add_executable(p2p_tests
     matchmaker/rate_limiter_test.cpp
     client/direct_chat_test.cpp
     client/lobby_flow_test.cpp
-    client/options_test.cpp)
+    client/options_test.cpp
+    client/puncher_test.cpp
+    client/relay_io_test.cpp)
 
 target_include_directories(p2p_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(p2p_tests PRIVATE

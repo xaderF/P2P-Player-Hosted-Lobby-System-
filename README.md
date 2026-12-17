@@ -87,9 +87,11 @@ Two executables:
 ├───────────────────────────────┴───────────────────────────────┤
 │              ack bitfield (previous 32 seqs)                  │
 ├───────────────────────────────────────────────────────────────┤
+│        connection salt (random, chosen by the connector)      │
+├───────────────────────────────────────────────────────────────┤
 │                     payload (variable) ...                    │
 └───────────────────────────────────────────────────────────────┘
-  12-byte header · all multi-byte fields big-endian (network order)
+  16-byte header · all multi-byte fields big-endian (network order)
 ```
 
 ---

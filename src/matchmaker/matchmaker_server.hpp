@@ -24,6 +24,10 @@ struct MatchmakerConfig {
     platform::Duration lobby_ttl = std::chrono::seconds{15};
     std::size_t max_lobbies = 1000;
     RateLimiterConfig rate{};
+    /// Heartbeats get their own budget, so many hosts behind one shared
+    /// public IP (campus, carrier NAT) don't starve each other's requests
+    /// or lose their lobbies. One heartbeat a second per host fits 50 hosts.
+    RateLimiterConfig heartbeat_rate{.tokens_per_second = 50, .burst = 100};
 
     /// Relay (PLANNING.md §3): forwarded peer packets get their own, larger
     /// budget. 4 players × (20 snapshots + 20 inputs + acks) fits easily.
@@ -81,6 +85,7 @@ class MatchmakerServer {
     LogFn log_;
     LobbyRegistry registry_;
     RateLimiter limiter_;
+    RateLimiter heartbeat_limiter_;
     RateLimiter relay_limiter_;
     /// Peers introduced to each other, and when they last relayed.
     std::map<Pair, platform::TimePoint> relay_pairs_;
