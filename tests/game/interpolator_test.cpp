@@ -1,8 +1,12 @@
-// The interpolator: draws 100 ms behind the host, on the host's timeline.
+// The interpolator: draws behind the host on the host's timeline, by a
+// delay that adapts to the losses and jitter it sees.
 
 #include "game/interpolator.hpp"
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
+#include <vector>
 
 #include "game/world.hpp"
 
@@ -109,6 +113,71 @@ TEST(Interpolator, NewPlayersAppearAtTheirPosition) {
     const auto drawn = i.sample(when(41) + kTickDuration / 2);  // between 30 and 33
     ASSERT_EQ(drawn.size(), 2U);
     EXPECT_NEAR(drawn[1].x, 500.0F, 0.1F);  // not interpolated in from 0,0
+}
+
+/// Feeds a snapshot every 3 ticks from `from` to `to` (skipping any tick in
+/// `lost`), sampling every frame; returns the render ticks drawn.
+std::vector<double> run(Interpolator& i, std::uint32_t from, std::uint32_t to,
+                        const std::vector<std::uint32_t>& lost = {}) {
+    std::vector<double> drawn;
+    for (std::uint32_t t = from; t < to; ++t) {
+        if (t % kTicksPerSnapshot == 0 && std::ranges::find(lost, t) == lost.end()) {
+            i.add(at(t, static_cast<float>(t)), when(t));
+        }
+        static_cast<void>(i.sample(when(t)));
+        drawn.push_back(i.render_tick());
+    }
+    return drawn;
+}
+
+double ms(platform::Duration d) {
+    return std::chrono::duration<double, std::milli>(d).count();
+}
+
+TEST(Interpolator, CleanNetworkShrinksTheDelayToTheMinimum) {
+    Interpolator i;
+    EXPECT_NEAR(ms(i.delay()), 150.0, 1.0) << "starts at the safe default";
+    run(i, 0, 300);  // 5 s, no loss, no jitter
+    EXPECT_NEAR(ms(i.target_delay()), ms(kMinInterpolationDelay), 1.0);
+    EXPECT_NEAR(ms(i.delay()), ms(kMinInterpolationDelay), 1.0)
+        << "less lag once the link proves clean";
+}
+
+TEST(Interpolator, LossGrowsTheDelayWithoutJumpsOrReversals) {
+    Interpolator i;
+    run(i, 0, 300);
+    // Two snapshots in a row lost: a 9-tick gap.
+    const auto drawn = run(i, 300, 420, {303, 306});
+    EXPECT_GT(ms(i.target_delay()), 150.0) << "gap 9 + margin 1 = 10 ticks ≈ 167 ms";
+    EXPECT_GT(ms(i.delay()), 150.0);
+    for (std::size_t k = 1; k < drawn.size(); ++k) {
+        const double step = drawn[k] - drawn[k - 1];
+        EXPECT_GE(step, 0.0) << "never backwards";
+        EXPECT_LE(step, 1.06) << "never faster than the 5% speed-up";
+    }
+}
+
+TEST(Interpolator, DelayRelaxesOnceTheNetworkRecovers) {
+    Interpolator i;
+    run(i, 0, 300);
+    run(i, 300, 330, {303, 306, 309});
+    const auto grown = i.delay();
+    run(i, 330, 700);  // ~6 s clean: the streak leaves the window
+    EXPECT_LT(i.delay(), grown);
+    EXPECT_NEAR(ms(i.delay()), ms(kMinInterpolationDelay), 1.0);
+}
+
+TEST(Interpolator, DelayIsCapped) {
+    Interpolator i;
+    // Snapshots 30 ticks (0.5 s) apart: far beyond what the cap allows.
+    for (std::uint32_t t = 0; t < 600; ++t) {
+        if (t % 30 == 0) {
+            i.add(at(t, 0), when(t));
+        }
+        static_cast<void>(i.sample(when(t)));
+    }
+    EXPECT_NEAR(ms(i.target_delay()), ms(kMaxInterpolationDelay), 1.0);
+    EXPECT_LE(i.delay(), platform::Duration{kMaxInterpolationDelay} + 1ms);
 }
 
 }  // namespace

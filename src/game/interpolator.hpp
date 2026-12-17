@@ -2,8 +2,13 @@
 
 // Smooths 20 Hz snapshots into 60+ fps movement (PLANNING.md §2.5).
 //
-// The client draws the room kInterpolationDelay behind the host, blending
-// the two snapshots around that moment. Time is measured in host ticks, not
+// The client draws the room some delay behind the host, blending the two
+// snapshots around that moment. The delay adapts: it has to cover the
+// longest gap between received snapshots (losses) plus how late they
+// arrive (jitter), and nothing more, since every tick of delay is a tick
+// of lag the player sees. It starts at kInterpolationDelay and slews
+// towards that need: up quickly (playback briefly slows), down gently
+// (playback speeds up by a few percent), never by jumping. Time is measured in host ticks, not
 // arrival times: each snapshot carries the tick it was taken on, so network
 // jitter changes when a snapshot arrives but not where it sits on the
 // timeline. The client estimates "the host's tick now" from a smoothed
@@ -27,6 +32,8 @@ struct DrawnPlayer {
 
 class Interpolator {
   public:
+    Interpolator() noexcept;
+
     /// Snapshots older than the newest one already held are ignored.
     void add(const protocol::Snapshot& snapshot, platform::TimePoint received_at);
 
@@ -37,16 +44,32 @@ class Interpolator {
 
     /// The host tick being drawn at the last sample() (for tests, overlays).
     [[nodiscard]] double render_tick() const noexcept { return render_tick_; }
+    /// The current interpolation delay, and the one it is moving towards.
+    [[nodiscard]] platform::Duration delay() const noexcept;
+    [[nodiscard]] platform::Duration target_delay() const noexcept;
     [[nodiscard]] std::size_t buffered() const noexcept { return buffer_.size(); }
     void clear();
 
   private:
     [[nodiscard]] static double ticks_at(platform::TimePoint t) noexcept;
 
+    void update_target() noexcept;
+
     std::deque<protocol::Snapshot> buffer_;  ///< Oldest first.
     /// Smoothed (host tick − local time in ticks).
     std::optional<double> offset_;
     double render_tick_ = 0.0;
+
+    /// Recent arrivals: the tick gap since the previous snapshot, and how
+    /// many ticks later than the best-case offset it came.
+    struct Arrival {
+        double gap = 0.0;
+        double lateness = 0.0;
+    };
+    std::deque<Arrival> recent_;
+    double delay_ticks_;         ///< Current delay, in host ticks.
+    double target_delay_ticks_;  ///< Where delay_ticks_ is heading.
+    std::optional<double> last_sample_ticks_;
 };
 
 }  // namespace p2p::game

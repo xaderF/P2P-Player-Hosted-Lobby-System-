@@ -31,12 +31,15 @@ inline constexpr std::chrono::milliseconds kInputInterval{50};
 /// kInputInterval. Two tiny extra packets per key change.
 inline constexpr int kInputChangeRepeats = 2;
 inline constexpr std::chrono::milliseconds kInputRepeatGap{15};
-/// Clients draw the room this far behind the newest snapshot: three
-/// snapshot intervals, so movement stays smooth through two consecutive
-/// lost snapshots. At 100 ms (two intervals), a double loss, about every
-/// 5 s at 10% loss, froze squares for 3 frames and then made them jump
-/// (found by StateSyncTest.MovementIsSmoothOnABadNetwork).
+/// Clients draw the room this far behind the newest snapshot to start
+/// with: three snapshot intervals, enough to ride out two consecutive lost
+/// snapshots. At 100 ms (two intervals), a double loss, about every 5 s at
+/// 10% loss, froze squares for 3 frames and then made them jump (found by
+/// StateSyncTest.MovementIsSmoothOnABadNetwork). The Interpolator then
+/// adapts it to the gaps and lateness it actually sees, within these bounds.
 inline constexpr std::chrono::milliseconds kInterpolationDelay{150};
+inline constexpr std::chrono::milliseconds kMinInterpolationDelay{67};  // ~1 interval + 1 tick
+inline constexpr std::chrono::milliseconds kMaxInterpolationDelay{250};
 
 /// Snapshot positions are fixed-point: 1/16 unit. The room spans 0..800
 /// units, i.e. 0..12'800, well inside i16. Error after a round trip is at
