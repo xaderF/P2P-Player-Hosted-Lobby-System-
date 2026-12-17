@@ -74,8 +74,14 @@ endforeach()
 
 add_test(NAME cli.netlab.no_args COMMAND netlab)
 set_tests_properties(cli.netlab.no_args PROPERTIES PASS_REGULAR_EXPRESSION "not implemented yet")
-add_test(NAME cli.peer_client.requires_headless COMMAND peer_client)
-set_tests_properties(cli.peer_client.requires_headless PROPERTIES PASS_REGULAR_EXPRESSION "run with --headless")
+if(P2P_BUILD_UI)
+    # The window is the default; it still needs something to do.
+    add_test(NAME cli.peer_client.window_needs_a_mode COMMAND peer_client)
+    set_tests_properties(cli.peer_client.window_needs_a_mode PROPERTIES PASS_REGULAR_EXPRESSION "nothing to do")
+else()
+    add_test(NAME cli.peer_client.requires_headless COMMAND peer_client)
+    set_tests_properties(cli.peer_client.requires_headless PROPERTIES PASS_REGULAR_EXPRESSION "run with --headless")
+endif()
 add_test(NAME cli.peer_client.needs_a_mode COMMAND peer_client --headless)
 set_tests_properties(cli.peer_client.needs_a_mode PROPERTIES PASS_REGULAR_EXPRESSION "nothing to do")
 
