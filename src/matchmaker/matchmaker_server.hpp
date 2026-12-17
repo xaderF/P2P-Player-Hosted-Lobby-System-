@@ -49,8 +49,15 @@ class MatchmakerServer {
   public:
     using SendFn = std::function<void(const platform::Address&, const protocol::Message&)>;
     using LogFn = std::function<void(std::string_view)>;
+    /// Sends an already-encoded connectionless payload of `type`.
+    using RawSendFn = std::function<void(const platform::Address&, std::uint8_t type,
+                                         std::span<const std::byte> payload)>;
 
     MatchmakerServer(MatchmakerConfig config, SendFn send, LogFn log, std::uint32_t seed);
+
+    /// Forward relayed packets as bytes, rewritten in place: no decode, no
+    /// allocation. Without it, relaying goes through SendFn (tests).
+    void set_raw_send(RawSendFn raw_send) { raw_send_ = std::move(raw_send); }
 
     /// Handles one connectionless packet from `from`.
     void handle(const platform::Address& from, std::uint8_t type,
@@ -85,6 +92,7 @@ class MatchmakerServer {
 
     MatchmakerConfig config_;
     SendFn send_;
+    RawSendFn raw_send_;
     LogFn log_;
     LobbyRegistry registry_;
     RateLimiter limiter_;

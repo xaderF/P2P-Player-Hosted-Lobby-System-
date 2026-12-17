@@ -1,11 +1,15 @@
 #include "matchmaker/matchmaker_server.hpp"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <utility>
 #include <variant>
 
 #include "protocol/codec.hpp"
+#include "transport/types.hpp"
+#include "wire/buffer.hpp"
+#include "wire/header.hpp"
 
 namespace p2p::matchmaker {
 
@@ -176,24 +180,42 @@ void MatchmakerServer::relay(const platform::Address& from, std::span<const std:
         ++stats_.relay_denied;
         return;
     }
-    auto decoded = protocol::decode(std::to_underlying(protocol::MessageType::Relay), payload);
-    if (!decoded) {
+    // The hot path: parse the 6-byte peer address in place, check the
+    // inner packet's size (the rules protocol::valid(RelayPacket) applies),
+    // and forward the bytes with the address rewritten. No decode into a
+    // vector and re-encode, which cost two allocations and three copies
+    // per relayed packet.
+    wire::BufferReader reader{payload};
+    const auto ip = reader.read_u32();
+    const auto port = reader.read_u16();
+    const auto inner = reader.read_remaining();
+    if (!reader.ok() || port == 0 || inner.size() < wire::kHeaderSize ||
+        inner.size() > transport::kMaxConnectionPacketSize) {
         ++stats_.invalid;
         return;
     }
-    auto& packet = std::get<protocol::RelayPacket>(*decoded);
+    const platform::Address to{ip, port};
     // Only between peers we introduced: otherwise the relay would be an
     // open proxy that hides an attacker's address.
-    const auto it = relay_pairs_.find(make_pair(from, packet.peer));
+    const auto it = relay_pairs_.find(make_pair(from, to));
     if (it == relay_pairs_.end()) {
         ++stats_.relay_denied;
         return;
     }
     it->second = now;
     ++stats_.relayed;
-    const auto to = packet.peer;
-    packet.peer = from;  // the receiver needs to know who it came from
-    send_(to, packet);
+
+    // The receiver needs to know who it came from.
+    std::array<std::byte, transport::kMaxRawPayloadSize> out{};
+    wire::BufferWriter writer{out};
+    writer.write_u32(from.ip());
+    writer.write_u16(from.port());
+    writer.write_bytes(inner);
+    if (raw_send_) {
+        raw_send_(to, std::to_underlying(protocol::MessageType::Relay), writer.written());
+    } else {
+        send_(to, protocol::RelayPacket{.peer = from, .packet = {inner.begin(), inner.end()}});
+    }
 }
 
 MatchmakerServer::Pair MatchmakerServer::make_pair(const platform::Address& a,

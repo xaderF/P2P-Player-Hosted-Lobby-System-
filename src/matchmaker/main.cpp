@@ -65,6 +65,10 @@ int run(std::uint16_t port) {
             protocol::send_raw(endpoint, to, m);
         },
         log, std::random_device{}()};
+    server.set_raw_send([&endpoint](const platform::Address& to, std::uint8_t type,
+                                    std::span<const std::byte> payload) {
+        endpoint.send_raw(to, type, payload);
+    });
 
     log("matchmaker " + std::string{p2p::kVersion} + " listening on UDP " +
         socket->local_address()->to_string());
