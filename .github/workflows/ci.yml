@@ -61,16 +61,15 @@ jobs:
     # replay test in p2p_tests keeps it fixed on every build.
     runs-on: ubuntu-24.04
     env:
-      # clang 18 can't use std::expected from Ubuntu's libstdc++ (it is
-      # hidden behind a concepts version clang 18 doesn't report), so the
-      # clang jobs build against LLVM's own libc++.
-      CXX: clang++-18
-      CXXFLAGS: -stdlib=libc++
-      LDFLAGS: -stdlib=libc++
+      # clang 19 is the oldest clang that can use std::expected from
+      # libstdc++ (18 reports too old a __cpp_concepts). Stay on libstdc++:
+      # Ubuntu's libFuzzer runtime is built against it.
+      CC: clang-19
+      CXX: clang++-19
     steps:
       - uses: actions/checkout@v4
       - name: Install clang and Ninja
-        run: sudo apt-get update && sudo apt-get install -y clang-18 libc++-18-dev libc++abi-18-dev libclang-rt-18-dev ninja-build
+        run: sudo apt-get update && sudo apt-get install -y clang-19 libclang-rt-19-dev ninja-build
       - name: Build fuzzers
         run: |
           cmake --preset fuzz
@@ -92,13 +91,12 @@ jobs:
   clang-tidy:
     runs-on: ubuntu-24.04
     env:
-      CXX: clang++-18
-      CXXFLAGS: -stdlib=libc++  # see the fuzz job
-      LDFLAGS: -stdlib=libc++
+      CC: clang-19  # see the fuzz job
+      CXX: clang++-19
     steps:
       - uses: actions/checkout@v4
       - name: Install clang-tidy and Ninja
-        run: sudo apt-get update && sudo apt-get install -y clang-18 clang-tidy-18 libc++-18-dev libc++abi-18-dev ninja-build
+        run: sudo apt-get update && sudo apt-get install -y clang-19 clang-tidy-19 ninja-build
       - name: Configure (for compile_commands.json)
         run: cmake --preset release
       - name: clang-tidy
@@ -106,5 +104,5 @@ jobs:
         # warning fails the job.
         run: |
           git ls-files 'src/*.cpp' 'fuzz/*.cpp' \
-            | xargs run-clang-tidy-18 -p build/release -quiet -warnings-as-errors='*' -j 4
+            | xargs run-clang-tidy-19 -p build/release -quiet -warnings-as-errors='*' -j 4
 
