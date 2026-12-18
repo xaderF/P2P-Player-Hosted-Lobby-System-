@@ -85,7 +85,7 @@ class ConnectionTest : public ::testing::Test {
                     const auto t = r.read_u8();
                     r.read_u16();
                     r.read_bytes(r.read_u16());
-                    n += r.ok() && t == type ? 1 : 0;
+                    n += r.ok() && t == type ? 1U : 0U;
                 }
             }
         }

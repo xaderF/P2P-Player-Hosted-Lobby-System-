@@ -26,11 +26,10 @@ namespace pr = protocol;
 class MatchmakerLoad : public ::testing::Test {
   protected:
     MatchmakerLoad()
-        : server{MatchmakerConfig{},
-                 [this](const Address&, const pr::Message&) { ++replies; }, nullptr, 7} {
-        server.set_raw_send([this](const Address&, std::uint8_t, std::span<const std::byte>) {
-            ++relayed;
-        });
+        : server{MatchmakerConfig{}, [this](const Address&, const pr::Message&) { ++replies; },
+                 nullptr, 7} {
+        server.set_raw_send(
+            [this](const Address&, std::uint8_t, std::span<const std::byte>) { ++relayed; });
     }
 
     void send(const Address& from, const pr::Message& m) {
@@ -72,12 +71,13 @@ TEST_F(MatchmakerLoad, ThousandsOfPlayersAFloodAndARelayStayBounded) {
     std::vector<std::byte> inner(wire::kHeaderSize + 40);
     for (int second = 0; second < 60; ++second) {
         for (std::uint32_t i = 0; i < limits.max_lobbies; ++i) {
-            send(host(i), pr::MmHeartbeat{.lobby_id = 1, .player_count = 2});  // unknown id: refused
+            send(host(i),
+                 pr::MmHeartbeat{.lobby_id = 1, .player_count = 2});  // unknown id: refused
         }
         for (std::uint32_t p = 0; p < 4000; p += 60) {
             const std::uint32_t who = p + static_cast<std::uint32_t>(second);
-            send(player(who), pr::ListLobbies{.request_id = 1,
-                                              .page = static_cast<std::uint8_t>(rng() % 60)});
+            send(player(who),
+                 pr::ListLobbies{.request_id = 1, .page = static_cast<std::uint8_t>(rng() % 60)});
             send(player(who), pr::JoinLobby{.request_id = 2, .lobby_id = ids[rng() % ids.size()]});
         }
         now += 1s;

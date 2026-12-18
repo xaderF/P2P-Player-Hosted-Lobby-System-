@@ -134,10 +134,10 @@ class MemoryNetwork {
         NatType type = NatType::PortRestrictedCone;
         std::uint16_t next_port = 40000;
         /// (private source, destination or any) → public address.
-        std::map<std::pair<platform::Address, platform::Address>, platform::Address> mappings;
-        std::unordered_map<platform::Address, platform::Address> reverse;  ///< public → private
+        std::map<std::pair<platform::Address, platform::Address>, platform::Address> mappings{};
+        std::unordered_map<platform::Address, platform::Address> reverse{};  ///< public → private
         /// Public address → remote addresses it has sent to (may send back).
-        std::unordered_map<platform::Address, std::set<platform::Address>> permits;
+        std::unordered_map<platform::Address, std::set<platform::Address>> permits{};
 
         platform::Address map(const platform::Address& inside, const platform::Address& dest) {
             // Cone: one mapping per private socket. Symmetric: one per destination.

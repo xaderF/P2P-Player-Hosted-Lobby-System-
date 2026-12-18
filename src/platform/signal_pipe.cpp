@@ -26,7 +26,10 @@ void on_signal(int signal) {
         const auto byte = static_cast<unsigned char>(signal);
         // If the pipe is full a notification is already pending: dropping
         // this byte loses nothing.
-        (void)::write(fd, &byte, 1);
+        // glibc marks write() warn_unused_result, which a (void) cast
+        // doesn't silence under GCC; there is nothing to do on failure.
+        if (::write(fd, &byte, 1) < 0) {
+        }
     }
     errno = saved_errno;
 }

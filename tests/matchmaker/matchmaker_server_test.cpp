@@ -328,11 +328,12 @@ TEST_F(MatchmakerServerTest, SpoofedJoinFloodsAreCappedPerLobby) {
     // would get 300 introductions and probe 100 strangers.
     const auto id = create_lobby();
     for (std::uint8_t i = 0; i < 100; ++i) {
-        request(Address::from_octets(192, 0, 2, i, 5000), pr::JoinLobby{.request_id = 1, .lobby_id = id});
+        request(Address::from_octets(192, 0, 2, i, 5000),
+                pr::JoinLobby{.request_id = 1, .lobby_id = id});
     }
     std::size_t to_host = 0;
     for (const auto& [to, m] : sent_of<pr::Introduce>()) {
-        to_host += to == kHost ? 1 : 0;
+        to_host += to == kHost ? 1U : 0U;
     }
     EXPECT_LE(to_host, 8U * 3U) << "burst of 8 joins, 3 copies each";
     EXPECT_GE(server.stats().joins_limited, 92U);

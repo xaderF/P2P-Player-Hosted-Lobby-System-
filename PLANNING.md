@@ -429,7 +429,7 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
   | client → host (`INPUT` every 50 ms, plus acks) | 20 | ~900 |
 
   A 4-player host uploads about 4.1 KB/s in all. Through the relay that's 60 packets/s from the host's IP, a fifth of the matchmaker's 300 packets/s per-IP relay budget.
-- [ ] **Moved to Phase 7:** `LobbyModel`. It only makes sense together with `LOBBY_STATE`, the roster UI and ready-up; Phase 6 keeps the roster in `HostSession`/`ClientSession`.
+- [x] ~~**Moved to Phase 7:**~~ `LobbyModel` (done there). It only makes sense together with `LOBBY_STATE`, the roster UI and ready-up; Phase 6 keeps the roster in `HostSession`/`ClientSession`.
 
 **Done when:** four local clients move smoothly with `--simulate-lag 120 --simulate-loss 10`. ✅ Simulated by `StateSyncTest.MovementIsSmoothOnABadNetwork`, run on 40 NetSim seeds while tuning; checked by hand with one window and headless clients.
 
@@ -586,6 +586,10 @@ The full, prioritized polishing checklist (cross-network proof, README rewrite, 
 | 2026-12-17 | Fuzz targets are a library linked into both the libFuzzer binaries and `p2p_tests` | The replay test runs saved crash inputs and seeded random input on every build and compiler, so a fixed bug stays fixed without a fuzzing toolchain |
 | 2026-12-17 | Rate-limiter table capped at 65,536 IPs; when full, unknown IPs are served untracked (fail open) | Spoofed floods grew the map without limit between sweeps. Refusing when full let a flood lock out every honest player, since a player within their rate looks new after a prune (caught by the cap's own test). Abusers above their rate are never pruned, so they stay limited |
 | 2026-12-17 | clang-tidy enforced in CI, with 18 checks disabled, each with its reason in `.clang-tidy` | The remaining ~240 findings were style clashes or false positives (every optional-access hit was guarded by a class invariant); the few real nits were fixed |
+| 2026-12-17 | Audit: joins are rate-limited per lobby (1/s, burst 8) | Each JOIN makes the matchmaker send the host 3 introductions and the host probe the joiner. A flood from spoofed addresses (invisible to per-IP limits) turned both into reflectors |
+| 2026-12-17 | Audit: a host probes at most 8 joiners at once | Bounds the host's own work and outgoing probes whatever the matchmaker lets through |
+| 2026-12-17 | Audit: a listed host accepts HELLO only from addresses the matchmaker introduced in the last 30 s, or that arrive through the relay | Anyone who learned the host's address could fill its 8 slots with spoofed HELLOs and lock the lobby. The relay only carries introduced pairs, so relayed peers are vetted too. Direct `--host` mode still accepts anyone |
+| 2026-12-17 | Audit: at most 16 lobbies per public IP | One machine could list hundreds of lobbies (a port each) and fill the 1,000-lobby registry. 16, not 1: carrier-grade NAT puts many homes behind one IP |
 | 2026-12-16 | Interpolation delay 150 ms, not 100 ms | Measured: 100 ms stalled and jumped on two lost snapshots in a row, which at 10% loss per hop happens every few seconds. 150 ms covers two (§4, Phase 6 finding) |
 | 2026-12-16 | Simulate at 60 Hz, snapshot at 20 Hz | Movement stays fine-grained on the host while snapshots stay at ~1.4 KB/s per client |
 | 2026-12-16 | raylib is an opt-in build (`P2P_BUILD_UI`), confined to `ui/window.cpp` | CI and headless use never download or compile it; every test runs without a display |

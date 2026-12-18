@@ -75,7 +75,7 @@ Reviewers remember stories, not features.
 
 ## 7. Before announcing a public matchmaker
 
-Security work from the earlier review. It isn't needed for a demo among friends, but do it before you post a public address.
+Security work from the earlier review. It isn't needed for a demo among friends, but do it before you post a public address. Already done: per-lobby join limits, a per-IP lobby cap, introduced-only connections to listed hosts, a bounded rate-limiter table, and the 1 s resend cap (see the decision log).
 
 - [ ] A per-lobby secret token returned by CREATE and required on MM_HEARTBEAT and CLOSE_LOBBY. Today anyone who can spoof the host's IP:port could close or hijack a lobby's heartbeat.
 - [ ] Pad LIST_LOBBIES requests to the size of a typical reply, so the matchmaker can't be used as a ~30× reflection amplifier.
