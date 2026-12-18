@@ -161,7 +161,14 @@ cmake --preset ui && cmake --build --preset ui
 
 Joining punches through NATs automatically and falls back to relaying through the matchmaker if that fails; `/who` shows which path you're on. Add `--no-punch` to force the relay. Other commands: `/who`, `/leave`, `/quit`, `/help`. Add `--simulate-loss 20 --simulate-lag 100 --simulate-jitter 20` to any client to see the reliability layer cope with a bad network. Kill a client with `kill -9` and the others notice within 5 s.
 
-`tests/e2e/run.sh build/debug direct|lobby` scripts both scenarios with real processes (ctest runs them too).
+`tests/e2e/run.sh build/debug direct|lobby` scripts both scenarios with real processes (ctest runs them too). In the window, F3 shows each link's path, RTT, loss and bandwidth (`/net` in text mode).
+
+### Testing beyond unit tests
+
+- **netlab**: multi-process scenarios with real binaries on loopback UDP: `build/debug/src/netlab/netlab --list`, then `netlab all` (4-players, lossy-join, kill-host, kick, matchmaker-restart). Each runs in CI as a CTest test.
+- **Fuzzing**: `fuzz/` has libFuzzer targets for the protocol decoder, the header parser, and a stateful two-connection transport fuzzer that drops, duplicates and reorders packets and injects forged ones. On Linux: `CXX=clang++ cmake --preset fuzz && cmake --build --preset fuzz`, then `build/fuzz/fuzz/fuzz_connection -max_total_time=600`. CI fuzzes each target for 3 minutes. On macOS, Apple's linker rejects LLVM's coverage-instrumented objects; install Homebrew `lld` and add `-fuse-ld=lld`. Every build also replays the targets over saved crash inputs (`fuzz/corpus/`) and seeded random input inside `p2p_tests`.
+- **Load**: `MatchmakerLoad` drives 1,500 lobby registrations, a minute of 4,000 players browsing and joining, a 200,000-address spoofed flood and 50,000 relay packets through the real server, and checks every table stays within its bound.
+- **Static analysis**: `clang-tidy` (config in `.clang-tidy`, with a reason for each disabled check) runs in CI with warnings as errors, alongside `clang-format`.
 
 ---
 

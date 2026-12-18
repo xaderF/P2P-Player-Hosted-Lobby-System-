@@ -455,12 +455,12 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 - [x] When the host is lost, clients return to the browser and the host's lobby leaves the matchmaker list (`resilience_test.cpp`: four players behind three kinds of NAT, one relayed, 10% loss, host killed mid-game; everyone is back in the browser with the reason as an error notice, the lobby expires, and the survivors host and join again. Plus `netlab kill-host` with real processes)
 - [x] `netlab` with the `Process` and `Scenario` types; scenarios `4-players`, `lossy-join`, `kill-host`, `kick`
 - [x] `netlab` scenarios run in CI (one CTest test each, label `netlab`)
-- [ ] libFuzzer target on the protocol decoder
-- [ ] A second fuzz target on `Connection`/`Endpoint`: feed sequences of random packets (valid headers, random seq/ack/ack_bits/flags) and check that nothing crashes and that the invariants hold (pending queue bounded, nothing delivered twice). The decoder is the easy part; the ack and reorder logic is where subtle bugs live
+- [x] libFuzzer target on the protocol decoder (plus the header parser; preset `fuzz`, 3 min per target in CI)
+- [x] A second fuzz target on `Connection`/`Endpoint`: feed sequences of random packets (valid headers, random seq/ack/ack_bits/flags) and check that nothing crashes and that the invariants hold (pending queue bounded, nothing delivered twice). The decoder is the easy part; the ack and reorder logic is where subtle bugs live
 - [x] Wraparound soak test on `FakeClock`: run a connection past 65,536 packets and 65,536 reliable messages at 10% loss, and check that delivery, acks and RTT still behave. At 20 Hz plus acks, a real session wraps `seq` in about 30–60 minutes
 - [x] A `matchmaker-restart` netlab scenario: hosts re-register, and lobbies come back without user action
 - [x] The matchmaker logs a one-line stats summary every 60 s (lobbies, requests, rate-limited, relayed packets, relay pairs)
-- [ ] Enforce `clang-tidy` in CI (Phase 0 left it as config only)
+- [x] Enforce `clang-tidy` in CI (Phase 0 left it as config only)
 
 **Done when:** every scenario passes in CI, and the fuzzer runs for 10 minutes without a crash.
 
@@ -580,6 +580,10 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 | 2026-12-17 | Predicted square drawn partway into the current tick | At 62.5 fps against 60 Hz ticks, one frame in ~25 holds no tick boundary and the square visibly stood still |
 | 2026-12-17 | Outgoing loss = packets an ack reported missing as they left its 33-packet window | Unreliable traffic is only acked when the peer next sends something, so "never acked" overcounts (one-sided streams read 74% loss at a true 25%). Packets no ack ever covered count as neither |
 | 2026-12-17 | Network overlay (F3, `/net`): per link path, RTT ± deviation, loss, KB/s up/down; interpolation delay and prediction stats | Composed in `App` so tests cover it; the window only draws the lines |
+| 2026-12-17 | The RTT-based resend base is capped at 1 s | `fuzz_connection` found it in its first minutes: one multi-second stall inflated mean + 4 × deviation to ~16 s, and every later lost message waited that long. The cap still allows several resends inside the 5 s timeout |
+| 2026-12-17 | Fuzz targets are a library linked into both the libFuzzer binaries and `p2p_tests` | The replay test runs saved crash inputs and seeded random input on every build and compiler, so a fixed bug stays fixed without a fuzzing toolchain |
+| 2026-12-17 | Rate-limiter table capped at 65,536 IPs; when full, unknown IPs are served untracked (fail open) | Spoofed floods grew the map without limit between sweeps. Refusing when full let a flood lock out every honest player, since a player within their rate looks new after a prune (caught by the cap's own test). Abusers above their rate are never pruned, so they stay limited |
+| 2026-12-17 | clang-tidy enforced in CI, with 18 checks disabled, each with its reason in `.clang-tidy` | The remaining ~240 findings were style clashes or false positives (every optional-access hit was guarded by a class invariant); the few real nits were fixed |
 | 2026-12-16 | Interpolation delay 150 ms, not 100 ms | Measured: 100 ms stalled and jumped on two lost snapshots in a row, which at 10% loss per hop happens every few seconds. 150 ms covers two (§4, Phase 6 finding) |
 | 2026-12-16 | Simulate at 60 Hz, snapshot at 20 Hz | Movement stays fine-grained on the host while snapshots stay at ~1.4 KB/s per client |
 | 2026-12-16 | raylib is an opt-in build (`P2P_BUILD_UI`), confined to `ui/window.cpp` | CI and headless use never download or compile it; every test runs without a display |
