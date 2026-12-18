@@ -97,6 +97,12 @@ class Endpoint {
 
     /// Whether a Hello from an unknown peer opens a connection (on while hosting).
     void set_accept_incoming(bool accept) noexcept { config_.accept_incoming = accept; }
+    /// While accepting, a Hello from an unknown peer opens a connection
+    /// only if this says yes (no filter: everyone). Lets a host take only
+    /// peers the matchmaker introduced, so spoofed Hellos can't fill its
+    /// connection slots.
+    using AcceptFilter = std::function<bool(const platform::Address&)>;
+    void set_accept_filter(AcceptFilter filter) { accept_filter_ = std::move(filter); }
 
     /// Hands connectionless packets to `handler` as they are read, instead
     /// of queueing RawPacket events. The payload is a view into the receive
@@ -135,6 +141,7 @@ class Endpoint {
     std::unordered_map<platform::Address, std::unique_ptr<Connection>> connections_;
     std::vector<Event> events_;
     RawHandler raw_handler_;
+    AcceptFilter accept_filter_;
     std::vector<Delivery> deliveries_;  // scratch, reused across packets
     EndpointStats stats_;
     std::mt19937 rng_;

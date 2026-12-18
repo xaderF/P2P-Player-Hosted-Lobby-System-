@@ -199,6 +199,7 @@ void App::on_event(const transport::Event& event, platform::TimePoint now) {
 }
 
 void App::tick(platform::TimePoint now) {
+    last_now_ = now;
     sample_rates(now);
     if (mm_) {
         if (host_) {
@@ -889,6 +890,13 @@ void App::on_introduced(const protocol::Introduce& intro, platform::TimePoint no
             running->second.puncher.status() == Puncher::Status::Punching) {
             return;
         }
+        if (running == host_punchers_.end() && host_punchers_.size() >= kMaxHostPunchers) {
+            return;  // busy: a flood, not 4 friends. The joiner retries.
+        }
+        expect_joiner(intro.peer_public, now);
+        if (intro.peer_private.port() != 0) {
+            expect_joiner(intro.peer_private, now);  // same-LAN joiners connect from here
+        }
         info(intro.peer_public.to_string() + " is joining via the matchmaker");
         if (!config_.no_punch) {
             host_punchers_.erase(intro.peer_public);  // a retried join restarts it
@@ -1053,10 +1061,33 @@ void App::forget_join() {
 // Helpers
 // ---------------------------------------------------------------------------
 
+void App::expect_joiner(const platform::Address& addr, platform::TimePoint now) {
+    std::erase_if(expected_joiners_, [&](const auto& e) { return e.second <= now; });
+    if (expected_joiners_.size() >= kMaxExpectedJoiners && !expected_joiners_.contains(addr)) {
+        return;
+    }
+    expected_joiners_[addr] = now + kExpectJoinerFor;
+}
+
 void App::start_hosting(std::uint32_t password_hash) {
     entered_lobby();
     host_.emplace(endpoint_, config_.name, config_.max_players, password_hash, log_);
     endpoint_.set_accept_incoming(true);
+    expected_joiners_.clear();
+    if (mm_) {
+        endpoint_.set_accept_filter([this](const platform::Address& from) {
+            // Through the relay: the matchmaker only relays between peers
+            // it introduced, so that's vetted too (and covers a host that
+            // lost every copy of the introduction).
+            if (config_.relay != nullptr && config_.relay->is_relayed(from)) {
+                return true;
+            }
+            const auto it = expected_joiners_.find(from);
+            return it != expected_joiners_.end() && it->second > last_now_;
+        });
+    } else {
+        endpoint_.set_accept_filter(nullptr);
+    }
     state_ = State::Hosting;
 }
 
@@ -1067,6 +1098,8 @@ void App::stop_hosting(platform::TimePoint now) {
     host_->close(now);
     host_.reset();
     endpoint_.set_accept_incoming(false);
+    endpoint_.set_accept_filter(nullptr);
+    expected_joiners_.clear();
     lobby_name_.clear();
     lobby_id_.reset();
 }

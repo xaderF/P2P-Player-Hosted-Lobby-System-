@@ -243,6 +243,20 @@ class App {
         bool upgrade = false;  ///< Answering a relayed player's RETRY_PUNCH.
     };
     std::map<platform::Address, HostPunch> host_punchers_;
+    /// At most this many joiners punched at once. Joins are rate-limited
+    /// per lobby by the matchmaker; this bounds the host's own work too.
+    static constexpr std::size_t kMaxHostPunchers = 8;
+
+    /// Hosting via the matchmaker: addresses it introduced recently (each
+    /// joiner's public and private), until when. Only these may open a
+    /// connection, so strangers who learned our address can't fill our
+    /// slots with spoofed Hellos. Direct (--host without a matchmaker)
+    /// accepts anyone: there is no introduction to check against.
+    std::map<platform::Address, platform::TimePoint> expected_joiners_;
+    static constexpr auto kExpectJoinerFor = std::chrono::seconds{30};
+    static constexpr std::size_t kMaxExpectedJoiners = 64;
+    platform::TimePoint last_now_{};  ///< For the accept filter (the endpoint has no clock).
+    void expect_joiner(const platform::Address& addr, platform::TimePoint now);
 
     /// Byte counters a second ago, per peer, for net_overlay()'s rates.
     struct RateSample {

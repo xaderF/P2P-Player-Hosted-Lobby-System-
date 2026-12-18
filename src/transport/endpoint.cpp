@@ -103,7 +103,8 @@ void Endpoint::receive_all(platform::TimePoint now) {
 
         if (it == connections_.end()) {
             if (!is_hello || header->salt == 0 || !config_.accept_incoming ||
-                connections_.size() >= config_.max_connections) {
+                connections_.size() >= config_.max_connections ||
+                (accept_filter_ && !accept_filter_(got->from))) {
                 ++stats_.unknown_senders;
                 continue;
             }

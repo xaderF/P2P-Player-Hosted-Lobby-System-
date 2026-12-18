@@ -33,6 +33,13 @@ struct MatchmakerConfig {
     /// Relay (PLANNING.md §3): forwarded peer packets get their own, larger
     /// budget. 4 players × (20 snapshots + 20 inputs + acks) fits easily.
     RateLimiterConfig relay_rate{.tokens_per_second = 300, .burst = 600};
+
+    /// Joins per lobby, whoever sends them. Each join makes us send the
+    /// host 3 introductions and the host probe the joiner, so a flood of
+    /// joins from spoofed addresses (which per-IP limits can't see) would
+    /// turn us and the host into reflectors. A 4-player lobby sees a few
+    /// real joins a minute; retries from honest joiners fit in the burst.
+    RateLimiterConfig join_rate{.tokens_per_second = 1, .burst = 8};
     /// A relay pair is forgotten after this long without traffic.
     platform::Duration relay_idle_ttl = std::chrono::seconds{30};
     std::size_t max_relay_pairs = 4096;
@@ -46,6 +53,7 @@ struct MatchmakerStats {
     std::uint64_t invalid = 0;
     std::uint64_t relayed = 0;       ///< Packets forwarded.
     std::uint64_t relay_denied = 0;  ///< Not an introduced pair, or over budget.
+    std::uint64_t joins_limited = 0;  ///< Over a lobby's join budget (dropped).
 };
 
 class MatchmakerServer {
@@ -102,6 +110,7 @@ class MatchmakerServer {
     RateLimiter limiter_;
     RateLimiter heartbeat_limiter_;
     RateLimiter relay_limiter_;
+    RateLimiter join_limiter_;  ///< Keyed by lobby id, not IP.
     /// Peers introduced to each other, and when they last relayed.
     std::map<Pair, platform::TimePoint> relay_pairs_;
     MatchmakerStats stats_;

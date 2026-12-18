@@ -23,7 +23,8 @@ MatchmakerServer::MatchmakerServer(MatchmakerConfig config, SendFn send, LogFn l
       registry_{seed},
       limiter_{config.rate},
       heartbeat_limiter_{config.heartbeat_rate},
-      relay_limiter_{config.relay_rate} {}
+      relay_limiter_{config.relay_rate},
+      join_limiter_{config.join_rate} {}
 
 void MatchmakerServer::handle(const platform::Address& from, std::uint8_t type,
                               std::span<const std::byte> payload, platform::TimePoint now) {
@@ -69,6 +70,7 @@ void MatchmakerServer::sweep(platform::TimePoint now) {
     limiter_.prune(now);
     heartbeat_limiter_.prune(now);
     relay_limiter_.prune(now);
+    join_limiter_.prune(now);
     std::erase_if(relay_pairs_,
                   [&](const auto& entry) { return now - entry.second >= config_.relay_idle_ttl; });
 
@@ -89,7 +91,8 @@ void MatchmakerServer::sweep(platform::TimePoint now) {
                 std::to_string(b.rate_limited - a.rate_limited) + " rate-limited, " +
                 std::to_string(b.invalid - a.invalid) + " invalid, " +
                 std::to_string(b.relayed - a.relayed) + " relayed, " +
-                std::to_string(b.relay_denied - a.relay_denied) + " relay denied");
+                std::to_string(b.relay_denied - a.relay_denied) + " relay denied, " +
+                std::to_string(b.joins_limited - a.joins_limited) + " joins limited");
             last_stats_log_ = now;
             stats_at_last_log_ = stats_;
         }
@@ -166,6 +169,10 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::JoinLob
     if (lobby->password_hash != m.password_hash) {
         error(from, m.request_id, MmErrorCode::WrongPassword);
         return;
+    }
+    if (!join_limiter_.allow(lobby->id, now)) {
+        ++stats_.joins_limited;
+        return;  // silently, like any rate limit; an honest joiner retries
     }
 
     // Tell each side about the other at the same moment, so both can start

@@ -465,23 +465,25 @@ The phases go bottom-up through the layers in §2.1. Each phase ends with someth
 **Done when:** every scenario passes in CI, and the fuzzer runs for 10 minutes without a crash.
 
 ### Phase 9: Ship it
+The full, prioritized polishing checklist (cross-network proof, README rewrite, measured numbers, diagrams, deployment, pre-launch security) is in [`POLISHING.md`](POLISHING.md). The items below are the original phase goals.
+
 - [ ] Record a side-by-side GIF across two networks
 - [ ] README: final diagrams, a "How NAT traversal works here" section, the threat model, and lessons learned
 - [ ] Remove the under-construction banner and tick the scope checklists
 - [ ] Sequence diagrams in `docs/`: the connect handshake (with salt), a reliable resend, hole punching, and relay fallback
 - [ ] Deployment files in the repo (Dockerfile, plus the chosen provider's config), so the matchmaker can be redeployed with one command
 - [ ] Measured numbers in the README: RTT and delivery at 0/10/30% simulated loss, and the direct-vs-relayed share from the cross-network tests
-- [ ] Update the README packet-layout diagram if the salt changes the header size
+- [x] Update the README packet-layout diagram if the salt changes the header size
 
 **Done when:** a stranger can clone the repo, build it, and run a demo using only the README.
 
 ### Phase 10: Stretch
 - [ ] Host migration: the lowest remaining `player_id` becomes host, re-registers with the matchmaker, and the other peers punch through to it
-- [ ] Client-side prediction and reconciliation
+- [x] Client-side prediction and reconciliation (own square only, reconciled at rest; see the decision log)
 - [ ] Winsock2 port
-- [ ] Debug overlay: RTT, loss %, and bytes/sec in each direction
+- [x] Debug overlay: RTT, loss %, and bytes/sec in each direction (F3, `/net`)
 - [ ] NAT type detection: the matchmaker listens on a second port, and the client compares the public port each one sees. If they differ, the NAT is symmetric, so skip the 3 s punch attempt and go straight to the relay
-- [ ] Pack several messages into one packet (§2.2 leaves this as a later optimization). Fewer packets also means less relay rate-limit pressure
+- [x] Pack several messages into one packet (§2.2 leaves this as a later optimization). Fewer packets also means less relay rate-limit pressure
 - [ ] Delta-compressed snapshots against the last snapshot the client acked
 - [ ] A Wireshark Lua dissector for the protocol: a strong demo artifact, and handy for debugging the cross-network tests
 - [ ] IPv6 / dual-stack sockets (`Address` is IPv4-only today)
