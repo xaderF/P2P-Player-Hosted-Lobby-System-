@@ -92,7 +92,8 @@ void MatchmakerServer::sweep(platform::TimePoint now) {
                 std::to_string(b.invalid - a.invalid) + " invalid, " +
                 std::to_string(b.relayed - a.relayed) + " relayed, " +
                 std::to_string(b.relay_denied - a.relay_denied) + " relay denied, " +
-                std::to_string(b.joins_limited - a.joins_limited) + " joins limited");
+                std::to_string(b.joins_limited - a.joins_limited) + " joins limited, " +
+                std::to_string(b.bad_token - a.bad_token) + " bad tokens");
             last_stats_log_ = now;
             stats_at_last_log_ = stats_;
         }
@@ -107,8 +108,9 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::CreateL
     if (Lobby* existing = registry_.find_by_host(from)) {
         if (existing->name == m.name) {
             existing->last_heartbeat = now;
-            send_(from,
-                  protocol::LobbyCreated{.request_id = m.request_id, .lobby_id = existing->id});
+            send_(from, protocol::LobbyCreated{.request_id = m.request_id,
+                                               .lobby_id = existing->id,
+                                               .token = existing->token});
             return;
         }
         registry_.remove(existing->id);
@@ -131,7 +133,8 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::CreateL
     });
     log("lobby " + std::to_string(lobby.id) + " '" + lobby.name + "' created by " +
         from.to_string() + (lobby.password_hash != 0 ? " (password)" : ""));
-    send_(from, protocol::LobbyCreated{.request_id = m.request_id, .lobby_id = lobby.id});
+    send_(from, protocol::LobbyCreated{
+                    .request_id = m.request_id, .lobby_id = lobby.id, .token = lobby.token});
 }
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::ListLobbies& m) {
@@ -274,6 +277,12 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::MmHeart
         error(from, 0, MmErrorCode::LobbyNotFound);
         return;
     }
+    if (lobby->token != m.token) {
+        // Right lobby and address but no proof: spoofed. Drop silently; an
+        // error reply would only make the real host re-register.
+        ++stats_.bad_token;
+        return;
+    }
     lobby->last_heartbeat = now;
     lobby->player_count = m.player_count;
     lobby->unlisted = m.unlisted;
@@ -281,10 +290,15 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::MmHeart
 
 void MatchmakerServer::on(const platform::Address& from, const protocol::CloseLobby& m) {
     const Lobby* lobby = registry_.find(m.lobby_id);
-    if (lobby != nullptr && lobby->host_public == from) {
-        log("lobby " + std::to_string(lobby->id) + " '" + lobby->name + "' closed by host");
-        registry_.remove(m.lobby_id);
+    if (lobby == nullptr || lobby->host_public != from) {
+        return;
     }
+    if (lobby->token != m.token) {
+        ++stats_.bad_token;
+        return;
+    }
+    log("lobby " + std::to_string(lobby->id) + " '" + lobby->name + "' closed by host");
+    registry_.remove(m.lobby_id);
 }
 
 void MatchmakerServer::error(const platform::Address& to, std::uint16_t request_id,

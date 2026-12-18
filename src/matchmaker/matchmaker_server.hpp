@@ -58,6 +58,7 @@ struct MatchmakerStats {
     std::uint64_t relayed = 0;        ///< Packets forwarded.
     std::uint64_t relay_denied = 0;   ///< Not an introduced pair, or over budget.
     std::uint64_t joins_limited = 0;  ///< Over a lobby's join budget (dropped).
+    std::uint64_t bad_token = 0;      ///< HEARTBEAT/CLOSE without the lobby's token.
 };
 
 class MatchmakerServer {

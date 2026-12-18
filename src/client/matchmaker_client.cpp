@@ -41,7 +41,8 @@ void MatchmakerClient::close_lobby() {
         return;
     }
     for (int i = 0; i < 2; ++i) {
-        protocol::send_raw(endpoint_, server_, protocol::CloseLobby{.lobby_id = *hosted_});
+        protocol::send_raw(endpoint_, server_,
+                           protocol::CloseLobby{.lobby_id = *hosted_, .token = token_});
     }
     hosted_.reset();
     last_heartbeat_.reset();
@@ -105,6 +106,7 @@ void MatchmakerClient::on_raw(const transport::event::RawPacket& packet) {
 void MatchmakerClient::on_reply(const protocol::LobbyCreated& m) {
     if (complete(Request::Create, m.request_id)) {
         hosted_ = m.lobby_id;
+        token_ = m.token;
         // Heartbeat at the next tick, not a second from now: the new
         // listing says 1 player until then, which is wrong when re-listing
         // a lobby that already has players (after a matchmaker restart).
@@ -164,10 +166,11 @@ void MatchmakerClient::tick(platform::TimePoint now) {
     }
 
     if (hosted_ && (!last_heartbeat_ || now - *last_heartbeat_ >= config_.heartbeat_interval)) {
-        protocol::send_raw(
-            endpoint_, server_,
-            protocol::MmHeartbeat{
-                .lobby_id = *hosted_, .player_count = player_count_, .unlisted = unlisted_});
+        protocol::send_raw(endpoint_, server_,
+                           protocol::MmHeartbeat{.lobby_id = *hosted_,
+                                                 .token = token_,
+                                                 .player_count = player_count_,
+                                                 .unlisted = unlisted_});
         last_heartbeat_ = now;
     }
 }

@@ -149,6 +149,8 @@ class Connection {
 
     [[nodiscard]] const platform::Address& peer() const noexcept { return peer_; }
     [[nodiscard]] std::uint32_t salt() const noexcept { return salt_; }
+    /// When the last packet with our salt arrived.
+    [[nodiscard]] platform::TimePoint last_heard() const noexcept { return last_heard_; }
     [[nodiscard]] ConnectionState state() const noexcept { return state_; }
     [[nodiscard]] CloseReason close_reason() const noexcept { return close_reason_; }
     [[nodiscard]] platform::Duration rtt() const noexcept { return rtt_.smoothed(); }

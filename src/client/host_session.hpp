@@ -14,7 +14,6 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -45,6 +44,13 @@ class HostSession {
     /// How long a new connection may take to send CONNECT_REQUEST before
     /// it is dropped, so a silent peer can't hold a connection slot.
     static constexpr auto kJoinDeadline = std::chrono::seconds{5};
+
+    /// How long a kick keeps the player's IP out. By IP, not address: a new
+    /// port (rejoining through the matchmaker) mustn't be enough to get back
+    /// in. Not forever: other people can share the IP (a home NAT, a mobile
+    /// carrier's CGNAT), and they shouldn't be locked out for the lobby's
+    /// whole life.
+    static constexpr auto kBanDuration = std::chrono::minutes{10};
 
     /// Runs the 60 Hz simulation (catching up on missed ticks, within
     /// reason), broadcasts a snapshot every kTicksPerSnapshot ticks, and
@@ -148,8 +154,8 @@ class HostSession {
     std::map<platform::Address, platform::TimePoint> closing_;
     /// Connected but not yet asked to join, and when to give up on them.
     std::map<platform::Address, platform::TimePoint> unadmitted_;
-    /// Kicked addresses: refused for the rest of this lobby's life.
-    std::set<platform::Address> banned_;
+    /// Kicked IPs, and when their ban ends (kBanDuration).
+    std::unordered_map<std::uint32_t, platform::TimePoint> banned_until_;
 
     game::WorldState world_;
     std::optional<platform::TimePoint> next_tick_;

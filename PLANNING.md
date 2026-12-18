@@ -239,7 +239,7 @@ Sketch:
 - The connecting side picks a random non-zero `salt` and sends it in every Hello.
 - The accepting side adopts it. Every packet in both directions carries it in the header's `salt` field (the header grew from 12 to 16 bytes).
 - A packet whose salt doesn't match the connection's is dropped and counted.
-- A Hello from a known address with a *new* salt replaces the old connection: emit `Disconnected{Replaced}` for the old one, then `Connected` for the new one.
+- A Hello from a known address with a *new* salt replaces the old connection, but only once the old one has been silent for 2 s (`EndpointConfig::replace_after_quiet`): emit `Disconnected{Replaced}` for the old one, then `Connected` for the new one. A live peer is heard at least once a second, so a forged Hello can't knock it off.
 - The connecting side stays `Connecting` until it receives a packet echoing its own salt, so stale packets from an old connection can't complete the handshake.
 
 Built as sketched: `Connection` drops wrong-salt packets (`stats().wrong_salt`), `Endpoint` replaces a connection on a new-salt Hello (`stats().replaced`). Tests: `EndpointTest.PeerRestartingOnSameAddressGetsAFreshConnection`, `DirectChatTest.PlayerRestartingOnTheSamePortCanRejoin`. Known gap: a Hello from an *old* salt delayed by seconds could still replace a newer connection; real networks don't hold packets that long.
@@ -273,13 +273,13 @@ Sent connectionless (no handshake, no transport reliability). Each request carri
 | Type | Code | Direction | Payload |
 |---|---|---|---|
 | `CREATE_LOBBY` | 0x10 | host → mm | request_id, name (≤ 32 B), max_players (2–4), password_hash, private ip:port |
-| `LOBBY_CREATED` | 0x11 | mm → host | request_id, lobby_id |
+| `LOBBY_CREATED` | 0x11 | mm → host | request_id, lobby_id, token (64-bit secret, sent only to the host; protocol version 3) |
 | `LIST_LOBBIES` | 0x12 | client → mm | request_id, search (≤ 32 B, case-insensitive substring), page |
 | `LOBBY_LIST` | 0x13 | mm → client | request_id, page, page_count, ≤ 16 × [lobby_id, name, players, max, locked] |
 | `JOIN_LOBBY` | 0x14 | client → mm | request_id, lobby_id, password_hash, private ip:port |
 | `INTRODUCE` | 0x15 | mm → host and client | request_id, lobby_id, peer_is_host, peer public ip:port (as the matchmaker saw it), peer private ip:port |
-| `MM_HEARTBEAT` | 0x16 | host → mm | lobby_id, player_count, unlisted (every 1 s; keeps the lobby listed and the NAT mapping alive. `unlisted` = private: left out of `LOBBY_LIST`, still joinable by id) |
-| `CLOSE_LOBBY` | 0x17 | host → mm | lobby_id (sent twice; the 15 s expiry covers the rest) |
+| `MM_HEARTBEAT` | 0x16 | host → mm | lobby_id, token, player_count, unlisted (every 1 s; keeps the lobby listed and the NAT mapping alive. `unlisted` = private: left out of `LOBBY_LIST`, still joinable by id) |
+| `CLOSE_LOBBY` | 0x17 | host → mm | lobby_id, token (sent twice; the 15 s expiry covers the rest) |
 | `MM_ERROR` | 0x18 | mm → any | request_id (0 = about a heartbeat), code (invalid request, not found, full, wrong password, server full) |
 | `RELAY` | 0x19 | either ↔ mm | peer ip:port, wrapped peer packet. Sent with header flags `connectionless` + `relayed`. On the way in, `peer` is the destination; the matchmaker rewrites it to the sender before forwarding. Only forwarded between pairs the matchmaker introduced (Phase 5) |
 
@@ -511,7 +511,8 @@ The full, prioritized polishing checklist (cross-network proof, README rewrite, 
 - Reflection: UDP source addresses can be forged, so an attacker could make the matchmaker send replies to a victim. A `LOBBY_LIST` reply can be roughly 20× the size of the request, so the per-IP rate limit is what caps the damage. A forged `JOIN_LOBBY` also makes a host probe a third party's address; the probes are small and stop after 3 s.
 - The relay forwards only between pairs the matchmaker introduced, so it can't be used as an open proxy to hide an attacker's address.
 - The host attributes chat, so clients can't speak as each other. Names are unique in a room (ignoring case: a second "Alice" becomes "Alice#2"), so nobody can pose as the host or another player. Each player gets 5 chat lines/s with a burst of 10; extra lines are dropped and the sender gets one "slow down" notice per second.
-- Host-only actions never travel over the wire, so they can't be forged. A kicked player's address is refused (`CONNECT_REJECT: banned`) for the rest of that lobby's life. This is per address: someone who changes IP or port can come back, which is fine for a demo.
+- Host-only actions never travel over the wire, so they can't be forged. A kicked player's IP is refused (`CONNECT_REJECT: banned`) for 10 minutes, on any port. Not forever, because others can share the IP (a home NAT, carrier-grade NAT). Someone who changes IP can still come back; only an identity the client must prove (a keypair) would stop that.
+- `MM_HEARTBEAT` and `CLOSE_LOBBY` must carry the lobby's token from `LOBBY_CREATED`, so spoofing the host's address isn't enough to close, renew or relabel its lobby. The token is in clear, so this stops off-path attackers only, like the salt.
 - A connection that never sends `CONNECT_REQUEST` is dropped after 5 s, so it can't hold a slot (join deadline, Phase 5).
 - The decoder validates every length field. Fuzz testing backs this up.
 
@@ -521,7 +522,7 @@ The full, prioritized polishing checklist (cross-network proof, README rewrite, 
 - [ ] **VPS for the matchmaker** (now blocks the end of Phase 5): which free or cheap provider supports inbound UDP? Fly.io does. Render's free tier is HTTP-only, so it's probably out. Also worth checking: Oracle Cloud's always-free VM, or a small Hetzner/DigitalOcean box (a plain VM gives full control of UDP ports). Decide before the Phase 5 traversal work, so cross-network testing isn't stuck at the end.
 - [ ] Should the matchmaker also speak a tiny HTTP endpoint (`/lobbies`) for a web status page? It would be good for the demo, but it's extra scope. (Listed under Phase 10.)
 - [x] ~~Is `std::expected` available on the target compilers?~~ Yes, in C++23 mode on Apple Clang 16 and GCC 14. It isn't available in C++20 mode, so the build uses C++23.
-- [ ] **Password handling:** is hashing with a lobby-specific salt enough for the demo? The code doesn't salt today: `protocol/password.hpp` is a plain FNV-1a of the password, so the same password gives the same hash in every lobby. Options: (a) accept that and close the question, since §6 already says this isn't security; or (b) hash `lobby name + password`, which costs one line on each side and stops a sniffed hash working in other lobbies.
+- [x] ~~**Password handling:** salt the hash with the lobby?~~ No: (a), accepted as is (2026-12-17). Salting wouldn't help: FNV-1a can be undone one byte at a time, so a known salt can be stripped from a sniffed hash, and the hash is replayable anyway. Nor is it one line: the host hashes before it has a lobby id, and `/join <id>` and `--connect` don't know the lobby's name. The real fix is challenge-response with a keyed hash (POLISHING.md §7).
 - [x] ~~**Roster updates: `LOBBY_STATE` or incremental messages?**~~ `LOBBY_STATE`, sent whole on every change (Phase 7). `PLAYER_LEFT` stays as a chat-log notice because it carries the reason; `PLAYER_JOINED` is retired.
 - [x] ~~**Header size for the salt:**~~ Grew the header to 16 bytes (see the decision log).
 
@@ -589,6 +590,11 @@ The full, prioritized polishing checklist (cross-network proof, README rewrite, 
 | 2026-12-17 | Audit: joins are rate-limited per lobby (1/s, burst 8) | Each JOIN makes the matchmaker send the host 3 introductions and the host probe the joiner. A flood from spoofed addresses (invisible to per-IP limits) turned both into reflectors |
 | 2026-12-17 | Audit: a host probes at most 8 joiners at once | Bounds the host's own work and outgoing probes whatever the matchmaker lets through |
 | 2026-12-17 | Audit: a listed host accepts HELLO only from addresses the matchmaker introduced in the last 30 s, or that arrive through the relay | Anyone who learned the host's address could fill its 8 slots with spoofed HELLOs and lock the lobby. The relay only carries introduced pairs, so relayed peers are vetted too. Direct `--host` mode still accepts anyone |
+| 2026-12-17 | `LOBBY_CREATED` carries a 64-bit token that `MM_HEARTBEAT` and `CLOSE_LOBBY` must echo; protocol version 3 | Anyone spoofing the host's IP:port could close its lobby, keep a dead one listed, or fake its player count. The token comes from the OS random source, not the registry's `mt19937`, whose output is public as lobby ids. A wrong token is dropped silently: an error reply would make the real host re-register |
+| 2026-12-17 | A new-salt Hello replaces a connection only after 2 s of silence on it | A Hello forged with a player's address knocked them off at once. Passive, not a probe: a live peer is heard at least once a second anyway. A restarted peer waits up to 2 s (it resends Hello for 5 s) |
+| 2026-12-17 | Kicks ban the IP for 10 minutes, not the IP:port forever | Rejoining through the matchmaker from a new port evaded the ban. Forever-by-IP would lock out strangers behind the same carrier NAT |
+| 2026-12-17 | Password salting dropped | Salting an invertible 32-bit hash adds nothing, and both sides don't share a salt on every join path. Challenge-response is the real fix (POLISHING §7) |
+| 2026-12-17 | CI: clang jobs build against libc++; GCC drops `-Wnull-dereference`; the load test runs with ASan's use-after-return check off | clang 18 can't see `std::expected` in Ubuntu 24.04's libstdc++. GCC's `-Wnull-dereference` at -O3 reported only false positives (gtest.h, std::string). Use-after-return mode, on by default on Linux, made the load test 50× slower (100 s), which measured ASan, not the matchmaker. All three found by running the CI jobs in an Ubuntu 24.04 container |
 | 2026-12-17 | Audit: at most 16 lobbies per public IP | One machine could list hundreds of lobbies (a port each) and fill the 1,000-lobby registry. 16, not 1: carrier-grade NAT puts many homes behind one IP |
 | 2026-12-16 | Interpolation delay 150 ms, not 100 ms | Measured: 100 ms stalled and jumped on two lost snapshots in a row, which at 10% loss per hop happens every few seconds. 150 ms covers two (§4, Phase 6 finding) |
 | 2026-12-16 | Simulate at 60 Hz, snapshot at 20 Hz | Movement stays fine-grained on the host while snapshots stay at ~1.4 KB/s per client |

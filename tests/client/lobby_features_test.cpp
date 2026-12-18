@@ -125,6 +125,31 @@ TEST_F(LobbyFeaturesTest, BrowseJoinReadyPlayKick) {
     EXPECT_EQ(bob.app().notice()->text, "host rejected us: you were kicked from this lobby");
 }
 
+/// Kick bans are by IP, for HostSession::kBanDuration: a new port isn't
+/// enough to get back in, but the ban doesn't last the lobby's whole life
+/// (others can share the IP).
+TEST_F(LobbyFeaturesTest, KickBansTheIpForAWhileNotJustTheAddress) {
+    auto& alice = host();
+    auto& bob = player(kBob, "bob");
+    ASSERT_TRUE(join(bob)) << bob.dump();
+    alice.app().kick("bob", world.now());
+    ASSERT_TRUE(wait([&] { return bob.app().state() == App::State::Idle; })) << bob.dump();
+
+    // Bob restarts on another port of the same IP and rejoins via the matchmaker.
+    auto& bob2 = player(Address{kBob.ip(), static_cast<std::uint16_t>(kBob.port() + 7)}, "bob");
+    EXPECT_FALSE(join(bob2));
+    ASSERT_TRUE(
+        wait([&] { return bob2.saw("host rejected us: you were kicked from this lobby"); }, 10s))
+        << bob2.dump();
+    EXPECT_EQ(alice.app().host_session()->counters().banned_rejected, 1U);
+    ASSERT_TRUE(wait([&] { return bob2.app().state() == App::State::Idle; }));
+
+    // After the ban, the same IP is welcome again.
+    world.run(HostSession::kBanDuration, 1s);
+    ASSERT_TRUE(join(bob2)) << bob2.dump();
+    EXPECT_EQ(alice.app().lobby()->size(), 2U);
+}
+
 /// The Phase 7 exit criterion at the UI boundary: the same flow, using only
 /// the actions the screens emit (no /commands, no flags but the matchmaker).
 TEST_F(LobbyFeaturesTest, WholeFlowThroughUiActions) {

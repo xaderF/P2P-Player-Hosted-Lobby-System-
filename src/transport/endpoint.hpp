@@ -7,6 +7,7 @@
 // hole-punch probes), and turns everything that happens into a flat list of
 // Events for the application to drain each loop iteration.
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -63,6 +64,13 @@ struct EndpointConfig {
     /// Seed for connection salts. 0 = seed from std::random_device. Tests
     /// may fix it for reproducibility.
     std::uint32_t salt_seed = 0;
+    /// A Hello with a new salt from a connected address replaces the
+    /// connection only once the old one has been silent this long. A live
+    /// peer sends at least a heartbeat a second (ConnectionConfig), so 2 s
+    /// allows one lost heartbeat. Stops a Hello forged with a player's
+    /// address from knocking them off; a restarted peer's Hellos (sent for
+    /// `timeout`) get in once its old connection has gone quiet.
+    platform::Duration replace_after_quiet = std::chrono::seconds{2};
 };
 
 struct EndpointStats {
@@ -70,6 +78,7 @@ struct EndpointStats {
     std::uint64_t unknown_senders = 0;   ///< Not connected and not an acceptable Hello.
     std::uint64_t oversize_packets = 0;  ///< Larger than kMaxPacketSize.
     std::uint64_t replaced = 0;          ///< Connections replaced by a Hello with a new salt.
+    std::uint64_t replace_refused = 0;   ///< New-salt Hellos while the old connection was alive.
 };
 
 class Endpoint {

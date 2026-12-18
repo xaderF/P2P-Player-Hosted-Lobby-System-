@@ -272,7 +272,7 @@ void App::cmd_help() {
     info("  /net                         link quality: rtt, loss, bandwidth (F3 in the window)");
     info("  /ready                       toggle ready (the host starts when all are ready)");
     info("  /start, /reset               host: start the game / back to the lobby");
-    info("  /kick <name>                 host: remove a player (banned from that address)");
+    info("  /kick <name>                 host: remove a player (their IP is banned for 10 min)");
     info("  /private [on|off]            host: hide the lobby from the browser (join by id)");
     info("  /name <name>                 change your name (outside a lobby)");
     info("  /leave                       leave (or close) your lobby");

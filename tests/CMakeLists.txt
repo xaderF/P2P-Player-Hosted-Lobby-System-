@@ -61,7 +61,16 @@ target_link_libraries(p2p_tests PRIVATE
     GTest::gmock
     GTest::gtest_main)
 p2p_target_defaults(p2p_tests)
-gtest_discover_tests(p2p_tests)
+gtest_discover_tests(p2p_tests TEST_FILTER "-MatchmakerLoad.*")
+
+# The load test asserts throughput. ASan's use-after-return mode (on by
+# default on Linux since GCC 13 / LLVM 15) gives every call a heap-backed
+# fake frame and makes this test's millions of tiny calls ~50x slower
+# (2 s -> 100 s+), which measures ASan, not the matchmaker. Every other
+# test keeps that check.
+add_test(NAME MatchmakerLoad COMMAND p2p_tests --gtest_filter=MatchmakerLoad.*)
+set_tests_properties(MatchmakerLoad PROPERTIES
+    ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
 
 # ---------------------------------------------------------------------------
 # CLI smoke tests: every executable builds, runs, and handles its flags.

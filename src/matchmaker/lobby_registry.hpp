@@ -26,6 +26,9 @@ struct Lobby {
     std::uint32_t password_hash = 0;  ///< 0 = open.
     bool unlisted = false;            ///< Private: joinable by id, not listed.
     platform::TimePoint last_heartbeat{};
+    /// Secret the host must echo in HEARTBEAT and CLOSE_LOBBY. Set by
+    /// LobbyRegistry::add from the OS random source.
+    std::uint64_t token = 0;
 };
 
 class LobbyRegistry {

@@ -29,6 +29,16 @@ platform::Address read_address(BufferReader& r) {
     return platform::Address{ip, port};
 }
 
+void write_u64(BufferWriter& w, std::uint64_t value) {
+    w.write_u32(static_cast<std::uint32_t>(value >> 32U));
+    w.write_u32(static_cast<std::uint32_t>(value));
+}
+
+std::uint64_t read_u64(BufferReader& r) {
+    const std::uint64_t hi = r.read_u32();
+    return (hi << 32U) | r.read_u32();
+}
+
 void write_bool(BufferWriter& w, bool value) {
     w.write_u8(value ? 1 : 0);
 }
@@ -81,15 +91,17 @@ bool read(BufferReader& r, CreateLobby& m) {
 
 // LobbyCreated
 bool valid(const LobbyCreated& m) {
-    return m.lobby_id != 0;
+    return m.lobby_id != 0 && m.token != 0;
 }
 void write(BufferWriter& w, const LobbyCreated& m) {
     w.write_u16(m.request_id);
     w.write_u32(m.lobby_id);
+    write_u64(w, m.token);
 }
 bool read(BufferReader& r, LobbyCreated& m) {
     m.request_id = r.read_u16();
     m.lobby_id = r.read_u32();
+    m.token = read_u64(r);
     return true;
 }
 
@@ -197,12 +209,14 @@ bool valid(const MmHeartbeat& m) {
 }
 void write(BufferWriter& w, const MmHeartbeat& m) {
     w.write_u32(m.lobby_id);
+    write_u64(w, m.token);
     w.write_u8(m.player_count);
     write_bool(w, m.unlisted);
 }
 bool read(BufferReader& r, MmHeartbeat& m) {
     bool ok = true;
     m.lobby_id = r.read_u32();
+    m.token = read_u64(r);
     m.player_count = r.read_u8();
     m.unlisted = read_bool(r, ok);
     return ok;
@@ -214,9 +228,11 @@ bool valid(const CloseLobby& m) {
 }
 void write(BufferWriter& w, const CloseLobby& m) {
     w.write_u32(m.lobby_id);
+    write_u64(w, m.token);
 }
 bool read(BufferReader& r, CloseLobby& m) {
     m.lobby_id = r.read_u32();
+    m.token = read_u64(r);
     return true;
 }
 

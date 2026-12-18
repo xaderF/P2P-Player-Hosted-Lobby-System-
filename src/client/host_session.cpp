@@ -144,10 +144,13 @@ void HostSession::on_connect_request(const platform::Address& from,
         reject(from, protocol::RejectReason::VersionMismatch, now);
         return;
     }
-    if (banned_.contains(from)) {
-        ++counters_.banned_rejected;
-        reject(from, protocol::RejectReason::Banned, now);
-        return;
+    if (const auto ban = banned_until_.find(from.ip()); ban != banned_until_.end()) {
+        if (now < ban->second) {
+            ++counters_.banned_rejected;
+            reject(from, protocol::RejectReason::Banned, now);
+            return;
+        }
+        banned_until_.erase(ban);
     }
     if (req.password_hash != password_hash_) {
         reject(from, protocol::RejectReason::WrongPassword, now);
@@ -222,7 +225,7 @@ std::optional<std::string> HostSession::kick(std::string_view name, platform::Ti
     // Tell them why before anything else; they hang up when they read it,
     // and we do after the grace period regardless.
     protocol::send(endpoint_, *addr, protocol::Leave{.reason = protocol::LeaveReason::Kicked}, now);
-    banned_.insert(*addr);
+    banned_until_[addr->ip()] = now + kBanDuration;
     remove_player(*addr, protocol::LeaveReason::Kicked, now);
     hang_up_later(*addr, now);
     return std::nullopt;

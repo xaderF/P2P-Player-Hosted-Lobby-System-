@@ -77,7 +77,8 @@ Reviewers remember stories, not features.
 
 Security work from the earlier review. It isn't needed for a demo among friends, but do it before you post a public address. Already done: per-lobby join limits, a per-IP lobby cap, introduced-only connections to listed hosts, a bounded rate-limiter table, and the 1 s resend cap (see the decision log).
 
-- [ ] A per-lobby secret token returned by CREATE and required on MM_HEARTBEAT and CLOSE_LOBBY. Today anyone who can spoof the host's IP:port could close or hijack a lobby's heartbeat.
+- [x] A per-lobby secret token returned by CREATE and required on MM_HEARTBEAT and CLOSE_LOBBY (done 2026-12-17, with: forged HELLOs can't replace a live player, and kicks ban the IP for 10 minutes).
+- [ ] Password challenge-response: the host sends a random nonce, and the joiner answers with a keyed hash (e.g. HMAC-SHA-256 or BLAKE2) of the nonce, keyed by the password. The password never crosses the wire and a sniffed answer can't be replayed. Today the 32-bit FNV hash is sent in clear and works as the password for anyone who sees it. Pairs well with client identity keys (libsodium) for bans that survive an IP change.
 - [ ] Pad LIST_LOBBIES requests to the size of a typical reply, so the matchmaker can't be used as a ~30× reflection amplifier.
 - [ ] Restrict lobby and player names to printable ASCII (or a vetted Unicode subset), so no one can spoof names with lookalike characters or bidirectional-text tricks.
 - [ ] Cap packets read per loop pass, so a flood can't starve timers and heartbeats.

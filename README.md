@@ -60,7 +60,7 @@ Two executables:
 - [x] **Lobby browser**: host a named lobby (public or password-protected), list and search open lobbies
 - [ ] **NAT traversal**: UDP hole punching between two different home networks, with relay through the matchmaker when punching fails (symmetric NAT). *Built and tested against simulated routers; the real cross-network test is pending.*
 - [x] **Host authority**: fixed 60 Hz simulation with 20 Hz snapshots, input → simulate → snapshot, host validates every message (and host-only actions never go over the wire)
-- [x] **Lobby controls**: ready-up, chat (rate-limited, unique names), kick (with a ban), toggle privacy, start/reset session
+- [x] **Lobby controls**: ready-up, chat (rate-limited, unique names), kick (with a 10-minute IP ban), toggle privacy, start/reset session
 - [ ] **Resilience**: 1 s heartbeat, 5 s timeout, clean disconnects, clients return to the browser if the host drops
 - [ ] **Network simulator**: `--simulate-loss 10 --simulate-lag 120` to show the protocol holds up on bad Wi-Fi
 

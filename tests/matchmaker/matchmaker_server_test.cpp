@@ -59,9 +59,11 @@ class MatchmakerServerTest : public ::testing::Test {
         const auto created = sent_of<pr::LobbyCreated>();
         EXPECT_FALSE(created.empty());
         sent.clear();
+        token = created.empty() ? 0 : created.back().second.token;
         return created.empty() ? 0 : created.back().second.lobby_id;
     }
 
+    std::uint64_t token = 0;  ///< Of the last lobby create_lobby() made.
     TimePoint now{};
     std::vector<std::pair<Address, pr::Message>> sent;
     MatchmakerServer server;
@@ -144,7 +146,7 @@ TEST_F(MatchmakerServerTest, JoinErrors) {
     request(kJoiner, pr::JoinLobby{.request_id = 1, .lobby_id = id + 1});
     request(kJoiner, pr::JoinLobby{.request_id = 2, .lobby_id = id, .password_hash = 999});
     request(kHost, pr::JoinLobby{.request_id = 3, .lobby_id = id, .password_hash = 1234});
-    request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 2});  // now full
+    request(kHost, pr::MmHeartbeat{.lobby_id = id, .token = token, .player_count = 2});  // now full
     request(kJoiner, pr::JoinLobby{.request_id = 4, .lobby_id = id, .password_hash = 1234});
 
     const auto errors = sent_of<pr::MmError>();
@@ -184,7 +186,7 @@ TEST_F(MatchmakerServerTest, HeartbeatsKeepLobbyAliveAndSilenceExpiresIt) {
     const auto id = create_lobby();
     for (int i = 0; i < 30; ++i) {
         now += 1s;
-        request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 1});
+        request(kHost, pr::MmHeartbeat{.lobby_id = id, .token = token, .player_count = 1});
         server.sweep(now);
     }
     EXPECT_EQ(server.lobbies().size(), 1U);
@@ -196,7 +198,8 @@ TEST_F(MatchmakerServerTest, HeartbeatsKeepLobbyAliveAndSilenceExpiresIt) {
 
 TEST_F(MatchmakerServerTest, UnlistedLobbiesAreHiddenButJoinable) {
     const auto id = create_lobby("secret");
-    request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 1, .unlisted = true});
+    request(kHost,
+            pr::MmHeartbeat{.lobby_id = id, .token = token, .player_count = 1, .unlisted = true});
     request(kJoiner, pr::ListLobbies{.request_id = 7});
     const auto lists = sent_of<pr::LobbyList>();
     ASSERT_EQ(lists.size(), 1U);
@@ -210,7 +213,8 @@ TEST_F(MatchmakerServerTest, UnlistedLobbiesAreHiddenButJoinable) {
         << "an invite by id still works";
     sent.clear();
 
-    request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 2, .unlisted = false});
+    request(kHost,
+            pr::MmHeartbeat{.lobby_id = id, .token = token, .player_count = 2, .unlisted = false});
     request(kJoiner, pr::ListLobbies{.request_id = 9});
     const auto again = sent_of<pr::LobbyList>();
     ASSERT_EQ(again.size(), 1U);
@@ -224,8 +228,37 @@ TEST_F(MatchmakerServerTest, OnlyTheHostCanHeartbeatOrClose) {
     request(kJoiner, pr::CloseLobby{.lobby_id = id});
     EXPECT_EQ(server.lobbies().size(), 1U);
 
-    request(kHost, pr::CloseLobby{.lobby_id = id});
+    request(kHost, pr::CloseLobby{.lobby_id = id, .token = token});
     EXPECT_EQ(server.lobbies().size(), 0U);
+}
+
+TEST_F(MatchmakerServerTest, SpoofingTheHostAddressIsNotEnoughWithoutTheToken) {
+    // The attacker forges packets from the host's own address, and knows the
+    // lobby id (it's in every LOBBY_LIST), but never saw LOBBY_CREATED.
+    const auto id = create_lobby();
+    now += std::chrono::seconds{10};
+    request(kHost, pr::MmHeartbeat{.lobby_id = id, .token = token + 1, .player_count = 4});
+    request(kHost, pr::CloseLobby{.lobby_id = id, .token = token ^ 0xFFFFU});
+    const auto listed = server.lobbies().list("", 0, 10);
+    ASSERT_EQ(listed.lobbies.size(), 1U) << "a forged CLOSE_LOBBY took the lobby down";
+    EXPECT_EQ(listed.lobbies[0]->player_count, 1) << "a forged heartbeat relabelled it";
+    EXPECT_EQ(server.stats().bad_token, 2U);
+    EXPECT_TRUE(sent.empty()) << "no reply that would make the real host re-register";
+
+    // Nor was it renewed: it expires 15 s after the real host's last word.
+    now += std::chrono::seconds{6};
+    server.sweep(now);
+    EXPECT_EQ(server.lobbies().size(), 0U);
+}
+
+TEST_F(MatchmakerServerTest, ARetriedCreateGetsTheSameToken) {
+    create_lobby("same");
+    const auto first = token;
+    create_lobby("same");
+    EXPECT_NE(first, 0U);
+    EXPECT_EQ(token, first);
+    create_lobby("other");
+    EXPECT_NE(token, first) << "a new lobby gets a new token";
 }
 
 TEST_F(MatchmakerServerTest, HeartbeatForUnknownLobbyTellsHostToReRegister) {
@@ -239,7 +272,7 @@ TEST_F(MatchmakerServerTest, HeartbeatForUnknownLobbyTellsHostToReRegister) {
 TEST_F(MatchmakerServerTest, GarbageAndServerToClientMessagesAreIgnored) {
     server.handle(kJoiner, 0x7F, {}, now);
     server.handle(kJoiner, std::to_underlying(pr::MessageType::JoinLobby), {}, now);
-    request(kJoiner, pr::LobbyCreated{.request_id = 1, .lobby_id = 1});
+    request(kJoiner, pr::LobbyCreated{.request_id = 1, .lobby_id = 1, .token = 1});
     EXPECT_TRUE(sent.empty());
     EXPECT_EQ(server.stats().invalid, 3U);
 }
@@ -264,7 +297,7 @@ TEST_F(RateLimitedServerTest, HeartbeatsHaveTheirOwnBudget) {
     // request budget, or be eaten by it.
     const auto id = create_lobby();
     for (int i = 0; i < 10; ++i) {
-        request(kHost, pr::MmHeartbeat{.lobby_id = id, .player_count = 1});
+        request(kHost, pr::MmHeartbeat{.lobby_id = id, .token = token, .player_count = 1});
     }
     EXPECT_EQ(server.stats().rate_limited, 0U);
     request(kHost, pr::ListLobbies{.request_id = 9});  // the request budget is untouched

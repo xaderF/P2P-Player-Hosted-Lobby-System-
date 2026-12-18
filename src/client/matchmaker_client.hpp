@@ -107,6 +107,7 @@ class MatchmakerClient {
     std::array<std::optional<Pending>, 3> pending_{};  ///< Create, List, Join.
 
     std::optional<std::uint32_t> hosted_;
+    std::uint64_t token_ = 0;  ///< Proves our HEARTBEAT/CLOSE (LOBBY_CREATED).
     std::uint8_t player_count_ = 1;
     bool unlisted_ = false;
     std::optional<platform::TimePoint> last_heartbeat_;

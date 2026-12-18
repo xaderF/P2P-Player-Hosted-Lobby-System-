@@ -92,9 +92,15 @@ void Endpoint::receive_all(platform::TimePoint now) {
 
         // A Hello with a new salt from a peer we already know means it
         // restarted (or its NAT reused the mapping) before the old
-        // connection timed out. The old connection is dead: replace it.
+        // connection timed out, or that someone forged the peer's address.
+        // Only a quiet connection is replaced: a live peer would have been
+        // heard from recently, and forged Hellos can't fake that.
         if (it != connections_.end() && is_hello && config_.accept_incoming && header->salt != 0 &&
             header->salt != it->second->salt()) {
+            if (now - it->second->last_heard() < config_.replace_after_quiet) {
+                ++stats_.replace_refused;
+                continue;
+            }
             events_.emplace_back(event::Disconnected{got->from, CloseReason::Replaced});
             connections_.erase(it);
             it = connections_.end();

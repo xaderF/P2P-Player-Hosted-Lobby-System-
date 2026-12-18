@@ -17,7 +17,7 @@
 
 namespace p2p::protocol {
 
-inline constexpr std::uint8_t kProtocolVersion = 2;
+inline constexpr std::uint8_t kProtocolVersion = 3;
 
 inline constexpr std::size_t kMaxPlayerName = 16;
 inline constexpr std::size_t kMaxLobbyName = 32;
@@ -108,6 +108,10 @@ struct LobbyCreated {
     static constexpr auto kType = MessageType::LobbyCreated;
     std::uint16_t request_id = 0;
     std::uint32_t lobby_id = 0;
+    /// Proves later HEARTBEAT and CLOSE_LOBBY come from the host. Sent only
+    /// to the host's address, so a spoofer who knows that address still
+    /// can't renew, relabel or close the lobby.
+    std::uint64_t token = 0;
     friend bool operator==(const LobbyCreated&, const LobbyCreated&) = default;
 };
 
@@ -162,6 +166,7 @@ struct Introduce {
 struct MmHeartbeat {
     static constexpr auto kType = MessageType::MmHeartbeat;
     std::uint32_t lobby_id = 0;
+    std::uint64_t token = 0;  ///< From LOBBY_CREATED.
     std::uint8_t player_count = 0;
     /// Private lobby: left out of LOBBY_LIST, but still joinable by id.
     bool unlisted = false;
@@ -171,6 +176,7 @@ struct MmHeartbeat {
 struct CloseLobby {
     static constexpr auto kType = MessageType::CloseLobby;
     std::uint32_t lobby_id = 0;
+    std::uint64_t token = 0;  ///< From LOBBY_CREATED.
     friend bool operator==(const CloseLobby&, const CloseLobby&) = default;
 };
 

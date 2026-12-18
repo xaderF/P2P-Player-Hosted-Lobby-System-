@@ -134,7 +134,7 @@ TEST_F(EndpointTest, PeerRestartingOnSameAddressGetsAFreshConnection) {
             const auto msgs = host.events_of<event::Message>();
             return msgs.size() == 11U && test::string_of(msgs.back().payload) == "new";
         },
-        2s);
+        4s);
     EXPECT_TRUE(delivered);
 
     // The host saw the old connection end and a new one begin.
@@ -165,6 +165,33 @@ TEST_F(EndpointTest, PacketsWithTheWrongSaltAreDropped) {
     EXPECT_EQ(host.endpoint->connection_count(), 1U);  // the forged Disconnect did nothing
     EXPECT_EQ(host.endpoint->connection(client_addr)->stats().wrong_salt, 1U);
     EXPECT_TRUE(host.events_of<event::Disconnected>().empty());
+}
+
+TEST_F(EndpointTest, AForgedHelloCannotReplaceALivePlayer) {
+    Peer host{net, host_addr, host_config()};
+    Peer client{net, client_addr, {}};
+    client.endpoint->connect(host_addr, clock.now());
+    run({&host, &client}, 50ms);
+    ASSERT_EQ(host.endpoint->connection_count(), 1U);
+
+    // Someone forges Hellos with a fresh salt from the client's address,
+    // for longer than the quiet window, while the real client keeps talking
+    // (heartbeats, at least once a second).
+    const auto salt = host.endpoint->connection(client_addr)->salt();
+    std::array<std::byte, wire::kHeaderSize> buf{};
+    wire::BufferWriter w{buf};
+    wire::write_header(
+        w, wire::PacketHeader{.type = std::to_underlying(ControlType::Hello), .salt = salt + 1});
+    for (int i = 0; i < 40; ++i) {
+        net.deliver(client_addr, host_addr, w.written());
+        run({&host, &client}, 100ms);
+    }
+
+    EXPECT_TRUE(host.events_of<event::Disconnected>().empty()) << "the live player was knocked off";
+    EXPECT_EQ(host.endpoint->connection(client_addr)->salt(), salt);
+    EXPECT_EQ(host.endpoint->stats().replaced, 0U);
+    EXPECT_EQ(host.endpoint->stats().replace_refused, 40U);
+    EXPECT_TRUE(client.events_of<event::Disconnected>().empty());
 }
 
 TEST_F(EndpointTest, HelloWithoutASaltIsRefused) {

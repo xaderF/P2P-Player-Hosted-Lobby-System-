@@ -23,11 +23,28 @@ bool contains_ci(std::string_view haystack, std::string_view needle) {
 
 }  // namespace
 
+namespace {
+
+std::uint64_t random_token() {
+    // Not rng_: that mt19937 has a 32-bit seed and its output is public
+    // (lobby ids), so its later values can be predicted. random_device reads
+    // the OS source (getrandom / arc4random) on Linux and macOS.
+    thread_local std::random_device os_random;
+    std::uint64_t token = 0;
+    while (token == 0) {
+        token = (std::uint64_t{os_random()} << 32U) | os_random();
+    }
+    return token;
+}
+
+}  // namespace
+
 const Lobby& LobbyRegistry::add(Lobby lobby) {
     std::uniform_int_distribution<std::uint32_t> dist{1, std::numeric_limits<std::uint32_t>::max()};
     do {
         lobby.id = dist(rng_);
     } while (lobbies_.contains(lobby.id));
+    lobby.token = random_token();
     const auto id = lobby.id;
     return lobbies_.emplace(id, std::move(lobby)).first->second;
 }

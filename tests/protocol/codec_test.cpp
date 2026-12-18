@@ -23,7 +23,7 @@ std::vector<Message> samples() {
                     .max_players = 3,
                     .password_hash = 42,
                     .private_address = b},
-        LobbyCreated{.request_id = 1, .lobby_id = 0xDEADBEEF},
+        LobbyCreated{.request_id = 1, .lobby_id = 0xDEADBEEF, .token = 0x0123456789ABCDEFULL},
         ListLobbies{.request_id = 2, .search = "fri", .page = 1},
         LobbyList{
             .request_id = 2,
@@ -39,9 +39,9 @@ std::vector<Message> samples() {
                   .peer_is_host = true,
                   .peer_public = a,
                   .peer_private = b},
-        MmHeartbeat{.lobby_id = 5, .player_count = 2},
-        MmHeartbeat{.lobby_id = 5, .player_count = 3, .unlisted = true},
-        CloseLobby{.lobby_id = 5},
+        MmHeartbeat{.lobby_id = 5, .token = 0xFFFFFFFF00000001ULL, .player_count = 2},
+        MmHeartbeat{.lobby_id = 5, .token = 9, .player_count = 3, .unlisted = true},
+        CloseLobby{.lobby_id = 5, .token = 1ULL << 63U},
         MmError{.request_id = 4, .code = MmErrorCode::WrongPassword},
         ConnectRequest{.version = kProtocolVersion, .name = "alice", .password_hash = 7},
         ConnectAccept{.player_id = 2, .host_id = 1},
@@ -206,7 +206,8 @@ TEST(Codec, EncodeRefusesInvalidMessages) {
     EXPECT_FALSE(encode(CreateLobby{.name = std::string(kMaxLobbyName + 1, 'x')}).has_value());
     EXPECT_FALSE(encode(ConnectRequest{.name = std::string(kMaxPlayerName + 1, 'x')}).has_value());
     EXPECT_FALSE(encode(Chat{.text = ""}).has_value());
-    EXPECT_FALSE(encode(LobbyCreated{.lobby_id = 0}).has_value());
+    EXPECT_FALSE(encode(LobbyCreated{.lobby_id = 0, .token = 1}).has_value());
+    EXPECT_FALSE(encode(LobbyCreated{.lobby_id = 1, .token = 0}).has_value());
 }
 
 TEST(Password, HashIsStableAndZeroMeansNone) {

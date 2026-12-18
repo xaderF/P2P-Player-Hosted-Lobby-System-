@@ -15,8 +15,14 @@ function(p2p_target_defaults target)
             -Wold-style-cast
             -Wnon-virtual-dtor
             -Woverloaded-virtual
-            -Wnull-dereference
             -Wimplicit-fallthrough)
+        # Clang's -Wnull-dereference flags literal null dereferences. GCC's
+        # runs after inlining at -O2/-O3 and, with libstdc++ and GoogleTest,
+        # reports paths it can't rule out (e.g. after an ASSERT that
+        # returns): false positives in std::string and gtest.h at -O3.
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(${target} PRIVATE -Wnull-dereference)
+        endif()
         if(P2P_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE -Werror)
         endif()

@@ -131,7 +131,8 @@ TEST_F(RelayIoTest, ForwardedPacketsLookLikeTheyCameFromThePeer) {
 }
 
 TEST_F(RelayIoTest, OrdinaryMatchmakerTrafficPassesThrough) {
-    const auto reply = protocol::encode(protocol::LobbyCreated{.request_id = 1, .lobby_id = 5});
+    const auto reply =
+        protocol::encode(protocol::LobbyCreated{.request_id = 1, .lobby_id = 5, .token = 7});
     std::vector<std::byte> raw(wire::kHeaderSize + reply->size());
     wire::BufferWriter w{raw};
     wire::write_header(
