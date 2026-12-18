@@ -1,5 +1,31 @@
-# Not enforced in CI yet; run locally with:
-#   clang-tidy -p build/debug src/**/*.cpp
+# Enforced in CI (the clang-tidy job: any warning fails it). Locally:
+#   run-clang-tidy -p build/debug src fuzz
+# (on macOS with Homebrew LLVM add -extra-arg=-isysroot$(xcrun --show-sdk-path)).
+#
+# Turned off, each for a reason:
+#   portability-avoid-pragma-once      every header uses it; all our compilers support it
+#   modernize-use-designated-initializers, readability-redundant-member-init,
+#   readability-braces-around-statements, readability-math-missing-parentheses,
+#   readability-implicit-bool-conversion, modernize-use-std-print
+#                                      house style, not defects
+#   readability-function-cognitive-complexity
+#                                      the protocol/command dispatchers are long switches by design
+#   cppcoreguidelines-pro-type-vararg  POSIX calls (fcntl, ioctl) are varargs
+#   cppcoreguidelines-pro-type-reinterpret-cast
+#                                      sockaddr and byte-span casts at the socket boundary
+#   cppcoreguidelines-avoid-const-or-ref-data-members
+#                                      sessions hold an Endpoint& that must outlive them, on purpose
+#   cppcoreguidelines-avoid-do-while   the few do/while loops are the clearest form
+#   misc-non-private-member-variables-in-classes
+#                                      test fixtures and plain data structs
+#   bugprone-unchecked-optional-access every hit was guarded by a class invariant the
+#                                      analysis can't see (e.g. mm_ is set whenever a
+#                                      matchmaker is configured); 27 false positives
+#   bugprone-suspicious-stringview-data-usage
+#                                      every hit was from_chars(s.data(), end): ranged, safe
+#   bugprone-exception-escape          main() and std::visit on never-valueless variants
+#   clang-analyzer-optin.performance.Padding
+#                                      a few bytes per object we create a handful of
 Checks: >
   -*,
   bugprone-*,
@@ -18,7 +44,24 @@ Checks: >
   portability-*,
   readability-*,
   -readability-magic-numbers,
-  -readability-identifier-length
+  -readability-identifier-length,
+  -portability-avoid-pragma-once,
+  -modernize-use-designated-initializers,
+  -readability-redundant-member-init,
+  -readability-braces-around-statements,
+  -readability-math-missing-parentheses,
+  -readability-implicit-bool-conversion,
+  -modernize-use-std-print,
+  -readability-function-cognitive-complexity,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-avoid-const-or-ref-data-members,
+  -cppcoreguidelines-avoid-do-while,
+  -misc-non-private-member-variables-in-classes,
+  -bugprone-unchecked-optional-access,
+  -bugprone-suspicious-stringview-data-usage,
+  -bugprone-exception-escape,
+  -clang-analyzer-optin.performance.Padding
 WarningsAsErrors: ''
 HeaderFilterRegex: 'src/.*'
 CheckOptions:

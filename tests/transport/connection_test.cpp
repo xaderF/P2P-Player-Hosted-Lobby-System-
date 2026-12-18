@@ -485,6 +485,32 @@ TEST_F(ConnectionTest, SlowLinkNeverResendsBeforeAnAckCouldArrive) {
     EXPECT_EQ(a->stats().reliable_resent, resent_before);
 }
 
+TEST_F(ConnectionTest, AStallDoesNotStretchResendsPastASecond) {
+    // One message's ack comes back after a 6 s stall (a sleeping laptop),
+    // which inflates the RTT estimate. A message lost afterwards must
+    // still be resent within a second, not after mean + 4 × deviation.
+    connect();
+    a->queue_reliable(kChat, test::bytes_of("before"));
+    a->update(now);
+    now += 4s;  // under the 5 s timeout: nothing closes
+    b->update(now);
+    flush(a_out, *b);
+    now += 2s;
+    b->update(now);
+    flush(b_out, *a);
+    a->update(now);
+    ASSERT_GT(a->rtt() + (4 * a->rtt_deviation()), platform::Duration{3s}) << "the estimate is inflated";
+
+    a_out.clear();
+    a->queue_reliable(kChat, test::bytes_of("after"));
+    a->update(now);
+    ASSERT_EQ(count_type(a_out, kChat), 1U);
+    a_out.clear();  // lost
+    now += 1s;
+    a->update(now);
+    EXPECT_EQ(count_type(a_out, kChat), 1U) << "resent after at most a second";
+}
+
 TEST_F(ConnectionTest, NextDeadlineFollowsTheBackoff) {
     connect();
     a->update(now);

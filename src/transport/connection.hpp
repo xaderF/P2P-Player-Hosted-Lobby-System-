@@ -59,6 +59,13 @@ struct ConnectionConfig {
     /// reliable as no backoff at all, while cutting outage resends ~3×.
     platform::Duration min_resend_interval = std::chrono::milliseconds{100};
     platform::Duration max_resend_interval = std::chrono::milliseconds{300};
+    /// Upper bound on the RTT-based base timeout. Without it one stall (a
+    /// packet held for seconds by a Wi-Fi hiccup or a sleeping laptop)
+    /// inflates mean + 4 × deviation to 15 s or more, and every later lost
+    /// message waits that long (found by fuzz_connection). Within the 5 s
+    /// timeout this still allows several resends; a link with RTT above it
+    /// is unplayable anyway, and extra resends there are only waste.
+    platform::Duration max_resend_base = std::chrono::seconds{1};
 
     /// Reliable messages sent but not yet acked. Kept at or below the
     /// 33 packets one ack header can cover, so a single reply acks them all.

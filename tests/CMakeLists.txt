@@ -52,6 +52,7 @@ add_executable(p2p_tests
     fuzz_replay_test.cpp)
 
 target_include_directories(p2p_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(p2p_tests PRIVATE P2P_FUZZ_CORPUS_DIR="${PROJECT_SOURCE_DIR}/fuzz/corpus")
 target_link_libraries(p2p_tests PRIVATE
     p2p_client_core
     p2p_matchmaker_core

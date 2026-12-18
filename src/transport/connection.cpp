@@ -455,7 +455,8 @@ platform::Duration Connection::resend_interval(const PendingReliable& msg) const
     // wait (exponential backoff) up to the ceiling, but the ceiling never
     // cuts below the base timeout itself: on a slow link that would resend
     // every message before its ack had time to come back.
-    const auto base = std::max(rtt_.timeout(), config_.min_resend_interval);
+    const auto base = std::clamp(rtt_.timeout(), config_.min_resend_interval,
+                                 std::max(config_.min_resend_interval, config_.max_resend_base));
     const auto ceiling = std::max(base, config_.max_resend_interval);
     auto interval = base;
     for (std::uint32_t i = 1; i < msg.send_count && interval < ceiling; ++i) {

@@ -54,3 +54,46 @@ jobs:
         run: |
           git ls-files '*.cpp' '*.hpp' '*.hpp.in' \
             | xargs clang-format --dry-run --Werror
+
+  fuzz:
+    # libFuzzer with ASan + UBSan, a few minutes per target. Crashes are
+    # uploaded; add the input to fuzz/corpus/<target>/ once fixed, and the
+    # replay test in p2p_tests keeps it fixed on every build.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang and Ninja
+        run: sudo apt-get update && sudo apt-get install -y clang-18 ninja-build
+      - name: Build fuzzers
+        run: |
+          CXX=clang++-18 cmake --preset fuzz
+          cmake --build --preset fuzz
+      - name: Fuzz
+        run: |
+          for t in decode header connection; do
+            mkdir -p corpus/$t
+            cp fuzz/corpus/$t/* corpus/$t/ 2>/dev/null || true
+            build/fuzz/fuzz/fuzz_$t -max_total_time=180 -artifact_prefix=crash-$t- corpus/$t
+          done
+      - name: Keep crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: crash-*
+
+  clang-tidy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-tidy and Ninja
+        run: sudo apt-get update && sudo apt-get install -y clang-18 clang-tidy-18 ninja-build
+      - name: Configure (for compile_commands.json)
+        run: CXX=clang++-18 cmake --preset release
+      - name: clang-tidy
+        # Our sources only (tests and third-party code excluded); every
+        # warning fails the job.
+        run: |
+          git ls-files 'src/*.cpp' 'fuzz/*.cpp' \
+            | xargs run-clang-tidy-18 -p build/release -quiet -warnings-as-errors='*' -j 4
+

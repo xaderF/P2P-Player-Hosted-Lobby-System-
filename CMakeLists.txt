@@ -29,6 +29,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(Sanitizers)       # global: must also cover third-party code (GoogleTest)
 include(CompilerWarnings) # per-target: only our own code
+if(P2P_FUZZ)
+    # Coverage feedback for libFuzzer in every library, not just the entry
+    # points: without it the fuzzer runs blind (cov: 7).
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
 
 # ---------------------------------------------------------------------------
 # Libraries (bottom-up, see PLANNING.md §2.1) and executables

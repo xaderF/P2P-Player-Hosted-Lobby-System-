@@ -5,6 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <random>
 #include <vector>
 
@@ -64,6 +67,38 @@ std::vector<std::vector<std::byte>> message_corpus() {
         out.push_back(std::move(v));
     }
     return out;
+}
+
+/// Every file in fuzz/corpus/<target>: inputs that once broke something
+/// (named after the bug) plus anything worth keeping from fuzzing runs.
+std::vector<std::vector<std::byte>> saved_corpus(const std::string& target) {
+    std::vector<std::vector<std::byte>> out;
+    const std::filesystem::path dir = std::filesystem::path{P2P_FUZZ_CORPUS_DIR} / target;
+    if (!std::filesystem::exists(dir)) {
+        return out;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator{dir}) {
+        std::ifstream in{entry.path(), std::ios::binary};
+        const std::vector<char> raw{std::istreambuf_iterator<char>{in}, {}};
+        std::vector<std::byte> bytes(raw.size());
+        std::ranges::transform(raw, bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
+        out.push_back(std::move(bytes));
+    }
+    return out;
+}
+
+TEST(FuzzReplay, SavedCorpus) {
+    for (const auto& input : saved_corpus("decode")) {
+        decode(input);
+    }
+    for (const auto& input : saved_corpus("header")) {
+        header(input);
+    }
+    const auto conn = saved_corpus("connection");
+    EXPECT_FALSE(conn.empty());
+    for (const auto& input : conn) {
+        connection(input);
+    }
 }
 
 TEST(FuzzReplay, Decode) {
