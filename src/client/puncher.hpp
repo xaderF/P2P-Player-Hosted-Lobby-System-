@@ -35,7 +35,7 @@ class Puncher {
     /// Candidates are deduplicated; unusable ones (port 0, or ip 0.0.0.0)
     /// are skipped.
     Puncher(transport::Endpoint& endpoint, std::uint32_t lobby_id,
-            std::vector<platform::Address> candidates, platform::TimePoint now,
+            const std::vector<platform::Address>& candidates, platform::TimePoint now,
             PuncherConfig config = {});
 
     /// Sends due probes and checks the deadline.

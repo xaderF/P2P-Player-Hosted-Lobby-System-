@@ -18,7 +18,9 @@ namespace p2p::fuzz {
 namespace {
 
 [[noreturn]] void fail(const char* what) {
-    std::fprintf(stderr, "fuzz invariant broken: %s\n", what);  // NOLINT(cppcoreguidelines-pro-type-vararg)
+    static_cast<void>(std::fputs("fuzz invariant broken: ", stderr));
+    static_cast<void>(std::fputs(what, stderr));
+    static_cast<void>(std::fputs("\n", stderr));
     std::abort();
 }
 
@@ -116,11 +118,19 @@ void connection(std::span<const std::byte> data) {
     };
 
     platform::TimePoint now{};
-    transport::ConnectionConfig config;
-    Connection a{platform::Address::loopback(2), ConnectionState::Connecting, config,
-                 capture(to_b), now, kSalt};
-    Connection b{platform::Address::loopback(1), ConnectionState::Connected, config,
-                 capture(to_a), now, kSalt};
+    const transport::ConnectionConfig config;
+    Connection a{platform::Address::loopback(2),
+                 ConnectionState::Connecting,
+                 config,
+                 capture(to_b),
+                 now,
+                 kSalt};
+    Connection b{platform::Address::loopback(1),
+                 ConnectionState::Connected,
+                 config,
+                 capture(to_a),
+                 now,
+                 kSalt};
 
     std::uint32_t queued = 0;
     std::uint32_t delivered = 0;
@@ -206,13 +216,13 @@ void connection(std::span<const std::byte> data) {
                 if (hostile) {
                     // A packet from someone who knows the salt: any seq,
                     // ack, ack bits, flags, type and body.
-                    wire::PacketHeader h{.type = script.u8(),
-                                         .flags = script.u8(),
-                                         .seq = script.u16(),
-                                         .ack = script.u16(),
-                                         .ack_bits = script.u32(),
-                                         .salt = kSalt,
-                                         .ack_delay = script.u16()};
+                    const wire::PacketHeader h{.type = script.u8(),
+                                               .flags = script.u8(),
+                                               .seq = script.u16(),
+                                               .ack = script.u16(),
+                                               .ack_bits = script.u32(),
+                                               .salt = kSalt,
+                                               .ack_delay = script.u16()};
                     const auto body = script.bytes(script.u8());
                     (script.u8() & 1U) != 0 ? b.on_packet(h, body, now, out)
                                             : a.on_packet(h, body, now, out);
@@ -220,8 +230,10 @@ void connection(std::span<const std::byte> data) {
                 }
                 break;
         }
-        check(a.reliable_pending() <= config.max_reliable_queue, "a's pending queue grew unbounded");
-        check(b.reliable_pending() <= config.max_reliable_queue, "b's pending queue grew unbounded");
+        check(a.reliable_pending() <= config.max_reliable_queue,
+              "a's pending queue grew unbounded");
+        check(b.reliable_pending() <= config.max_reliable_queue,
+              "b's pending queue grew unbounded");
     }
 
     // Heal: a perfect network for a while. On an honest network everything

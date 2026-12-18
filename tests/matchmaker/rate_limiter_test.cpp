@@ -58,3 +58,34 @@ TEST(RateLimiter, PruneForgetsIdleIps) {
 
 }  // namespace
 }  // namespace p2p::matchmaker
+
+namespace p2p::matchmaker {
+namespace {
+
+TEST(RateLimiterCap, ASpoofedFloodCannotGrowTheTableOrLockOutPlayers) {
+    RateLimiter limiter{RateLimiterConfig{.max_tracked = 1000}};
+    platform::TimePoint now{};
+    constexpr std::uint32_t kRegular = 0x0A000001;
+    constexpr std::uint32_t kAbuser = 0x0A000002;
+    // 100,000 packets from distinct spoofed addresses in one second, while
+    // a regular player browses (every 200 ms) and one address hammers us.
+    int abuser_allowed = 0;
+    for (std::uint32_t i = 0; i < 100'000; ++i) {
+        const auto t = now + std::chrono::microseconds{i * 10};
+        if (i % 20'000 == 0) {
+            EXPECT_TRUE(limiter.allow(kRegular, t)) << "a player is never locked out";
+        }
+        if (i % 100 == 0) {  // 1,000 requests/s
+            abuser_allowed += limiter.allow(kAbuser, t) ? 1 : 0;
+        }
+        static_cast<void>(limiter.allow(0xC0000000U + i, t));
+        ASSERT_LE(limiter.tracked(), 1000U);
+    }
+    EXPECT_GT(limiter.untracked(), 90'000U);
+    EXPECT_LE(abuser_allowed, 31) << "burst 20 + 10/s: still limited mid-flood";
+    // Once the flood stops and buckets refill, room comes back.
+    EXPECT_TRUE(limiter.allow(0x0B000001, now + std::chrono::seconds{5}));
+}
+
+}  // namespace
+}  // namespace p2p::matchmaker

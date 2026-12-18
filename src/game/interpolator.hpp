@@ -67,8 +67,10 @@ class Interpolator {
         double lateness = 0.0;
     };
     std::deque<Arrival> recent_;
-    double delay_ticks_;         ///< Current delay, in host ticks.
-    double target_delay_ticks_;  ///< Where delay_ticks_ is heading.
+    double delay_ticks_;  ///< Current delay, in host ticks. NOLINT(*-use-default-member-init): its
+                          ///< constant lives in the .cpp
+    double
+        target_delay_ticks_;  ///< Where delay_ticks_ is heading. NOLINT(*-use-default-member-init)
     std::optional<double> last_sample_ticks_;
 };
 

@@ -167,7 +167,7 @@ class App {
 
     void handle_matchmaker_results(platform::TimePoint now);
     void on_listed(const protocol::LobbyList& list, platform::TimePoint now);
-    void on_introduced(const protocol::Introduce& info, platform::TimePoint now);
+    void on_introduced(const protocol::Introduce& intro, platform::TimePoint now);
 
     void on_punch(const transport::event::RawPacket& raw);
     void tick_punchers(platform::TimePoint now);

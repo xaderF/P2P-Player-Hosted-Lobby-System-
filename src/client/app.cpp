@@ -182,8 +182,9 @@ void App::on_event(const transport::Event& event, platform::TimePoint now) {
             // on that path (the NATs only let the probes through, or the
             // path broke since). Don't give up: the relay always works.
             client_.reset();
-            connect_relayed(now, "could not connect directly after all; relaying through the "
-                                 "matchmaker");
+            connect_relayed(now,
+                            "could not connect directly after all; relaying through the "
+                            "matchmaker");
             return;
         }
         client_->on_event(event, now);
@@ -662,7 +663,7 @@ void App::cmd_stats() {
 namespace {
 
 std::string fixed1(double v) {
-    const auto tenths = static_cast<long long>(std::llround(v * 10.0));
+    const auto tenths = std::llround(v * 10.0);
     return std::to_string(tenths / 10) + "." + std::to_string(std::abs(tenths % 10));
 }
 
@@ -692,9 +693,10 @@ void App::sample_rates(platform::TimePoint now) {
         }
         const auto& s = conn->stats();
         const auto it = rates_.find(addr);
-        RateSample rate = it != rates_.end()
-                              ? it->second
-                              : RateSample{.at = now, .sent = s.bytes_sent, .received = s.bytes_received};
+        RateSample rate =
+            it != rates_.end()
+                ? it->second
+                : RateSample{.at = now, .sent = s.bytes_sent, .received = s.bytes_received};
         if (const auto window = std::chrono::duration<double>(now - rate.at).count();
             window >= 1.0) {
             rate.up_kbs = static_cast<double>(s.bytes_sent - rate.sent) / window / 1024.0;
@@ -717,17 +719,19 @@ std::vector<std::string> App::net_overlay() const {
         }
         const auto& s = conn->stats();
         const auto reported = s.packets_acked + s.packets_lost;
-        const std::string loss =
-            reported == 0 ? "-"
-                          : fixed1(100.0 * static_cast<double>(s.packets_lost) /
-                                   static_cast<double>(reported)) +
-                                "%";
+        const std::string loss = reported == 0
+                                     ? "-"
+                                     : fixed1(100.0 * static_cast<double>(s.packets_lost) /
+                                              static_cast<double>(reported)) +
+                                           "%";
         const auto it = rates_.find(addr);
         const RateSample rate = it != rates_.end() ? it->second : RateSample{};
-        lines.push_back(name + " (" + path_to(addr) + "): rtt " + std::to_string(ms_of(conn->rtt())) +
-                        " ± " + std::to_string(ms_of(conn->rtt_deviation())) + " ms, loss " + loss +
-                        ", " + fixed1(rate.up_kbs) + " up / " + fixed1(rate.down_kbs) +
-                        " down KB/s");
+        std::string line = name;
+        line += " (" + path_to(addr) + "): rtt ";
+        line += std::to_string(ms_of(conn->rtt())) + " ± ";
+        line += std::to_string(ms_of(conn->rtt_deviation())) + " ms, loss " + loss + ", ";
+        line += fixed1(rate.up_kbs) + " up / " + fixed1(rate.down_kbs) + " down KB/s";
+        lines.push_back(std::move(line));
     }
     if (client_ && client_->state() == ClientSession::State::Joined) {
         const auto& interp = client_->interpolator();
@@ -976,9 +980,8 @@ void App::tick_punchers(platform::TimePoint now) {
 
 void App::tick_upgrade(platform::TimePoint now) {
     // Only a joiner in a room, relayed, can ask; the host answers (below).
-    if (!client_ || client_->state() != ClientSession::State::Joined || !join_host_ ||
-        !lobby_id_ || config_.relay == nullptr || config_.no_punch ||
-        !config_.relay->is_relayed(*join_host_)) {
+    if (!client_ || client_->state() != ClientSession::State::Joined || !join_host_ || !lobby_id_ ||
+        config_.relay == nullptr || config_.no_punch || !config_.relay->is_relayed(*join_host_)) {
         return;
     }
     if (!upgrade_) {

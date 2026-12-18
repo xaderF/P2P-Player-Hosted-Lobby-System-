@@ -65,7 +65,7 @@ void print(const client::LogLine& line) {
             std::cout << "! " << line.text;
             break;
     }
-    std::cout << std::endl;  // flush every line: output is often piped
+    std::cout << '\n' << std::flush;  // flush every line: output is often piped
 }
 
 int run(const client::Options& options) {

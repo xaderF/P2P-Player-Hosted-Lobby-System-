@@ -155,10 +155,18 @@ TEST(ConnectionSoak, SurvivesSequenceAndMessageIdWraparound) {
     // Packets in flight, delivered one step (10 ms) after they were sent.
     std::vector<Packet> a_wire;
     std::vector<Packet> b_wire;
-    Connection a{Address::loopback(2), ConnectionState::Connecting, {},
-                 [&](std::span<const std::byte> p) { a_wire.push_back(decode(p)); }, now, 77};
-    Connection b{Address::loopback(1), ConnectionState::Connected, {},
-                 [&](std::span<const std::byte> p) { b_wire.push_back(decode(p)); }, now, 77};
+    Connection a{Address::loopback(2),
+                 ConnectionState::Connecting,
+                 {},
+                 [&](std::span<const std::byte> p) { a_wire.push_back(decode(p)); },
+                 now,
+                 77};
+    Connection b{Address::loopback(1),
+                 ConnectionState::Connected,
+                 {},
+                 [&](std::span<const std::byte> p) { b_wire.push_back(decode(p)); },
+                 now,
+                 77};
 
     constexpr std::uint32_t kMessages = 70'000;  // > 65,536 message ids
     std::uint32_t queued = 0;
@@ -233,10 +241,18 @@ ConnectionStats lossy_one_way(bool b_talks) {
     TimePoint now{};
     std::vector<Packet> a_wire;
     std::vector<Packet> b_wire;
-    Connection a{Address::loopback(2), ConnectionState::Connecting, {},
-                 [&](std::span<const std::byte> p) { a_wire.push_back(decode(p)); }, now, 9};
-    Connection b{Address::loopback(1), ConnectionState::Connected, {},
-                 [&](std::span<const std::byte> p) { b_wire.push_back(decode(p)); }, now, 9};
+    Connection a{Address::loopback(2),
+                 ConnectionState::Connecting,
+                 {},
+                 [&](std::span<const std::byte> p) { a_wire.push_back(decode(p)); },
+                 now,
+                 9};
+    Connection b{Address::loopback(1),
+                 ConnectionState::Connected,
+                 {},
+                 [&](std::span<const std::byte> p) { b_wire.push_back(decode(p)); },
+                 now,
+                 9};
     std::vector<Delivery> out;
     int n = 0;
     for (int step = 0; step < 2000; ++step) {
@@ -499,7 +515,8 @@ TEST_F(ConnectionTest, AStallDoesNotStretchResendsPastASecond) {
     b->update(now);
     flush(b_out, *a);
     a->update(now);
-    ASSERT_GT(a->rtt() + (4 * a->rtt_deviation()), platform::Duration{3s}) << "the estimate is inflated";
+    ASSERT_GT(a->rtt() + (4 * a->rtt_deviation()), platform::Duration{3s})
+        << "the estimate is inflated";
 
     a_out.clear();
     a->queue_reliable(kChat, test::bytes_of("after"));

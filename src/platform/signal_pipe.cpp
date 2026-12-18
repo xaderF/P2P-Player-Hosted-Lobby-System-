@@ -14,7 +14,8 @@ namespace p2p::platform {
 namespace {
 
 // Process-wide state the handler can reach. A lock-free atomic int is safe
-// to read from a signal handler.
+// to read from a signal handler. A global is the handler's only way in.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<int> g_write_fd{-1};
 static_assert(std::atomic<int>::is_always_lock_free);
 

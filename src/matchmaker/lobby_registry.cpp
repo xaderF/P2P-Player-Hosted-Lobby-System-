@@ -16,10 +16,9 @@ bool contains_ci(std::string_view haystack, std::string_view needle) {
     if (needle.empty()) {
         return true;
     }
-    const auto it = std::ranges::search(haystack, needle, [](char a, char b) {
-                        return lower(a) == lower(b);
-                    }).begin();
-    return it != haystack.end();
+    const auto found =
+        std::ranges::search(haystack, needle, [](char a, char b) { return lower(a) == lower(b); });
+    return !found.empty();
 }
 
 }  // namespace

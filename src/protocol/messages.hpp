@@ -340,10 +340,10 @@ struct RetryPunch {
     friend bool operator==(const RetryPunch&, const RetryPunch&) = default;
 };
 
-using Message = std::variant<CreateLobby, LobbyCreated, ListLobbies, LobbyList, JoinLobby,
-                             Introduce, MmHeartbeat, CloseLobby, MmError, RelayPacket,
-                             ConnectRequest, ConnectAccept, ConnectReject, Chat, PlayerJoined,
-                             PlayerLeft, Leave, Punch, PlayerInput, Snapshot, LobbyState, SetReady,
-                             RetryPunch>;
+using Message =
+    std::variant<CreateLobby, LobbyCreated, ListLobbies, LobbyList, JoinLobby, Introduce,
+                 MmHeartbeat, CloseLobby, MmError, RelayPacket, ConnectRequest, ConnectAccept,
+                 ConnectReject, Chat, PlayerJoined, PlayerLeft, Leave, Punch, PlayerInput, Snapshot,
+                 LobbyState, SetReady, RetryPunch>;
 
 }  // namespace p2p::protocol

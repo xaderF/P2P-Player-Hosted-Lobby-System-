@@ -34,11 +34,9 @@ class ResilienceTest : public ::testing::Test {
     }
 
     ClientNode& player(Address address, std::string name, std::uint32_t seed) {
-        return world.add_client(address, std::move(name), kMatchmaker,
-                                transport::NetSimConfig{.loss = 0.10,
-                                                        .latency = 40ms,
-                                                        .jitter = 10ms,
-                                                        .seed = seed});
+        return world.add_client(
+            address, std::move(name), kMatchmaker,
+            transport::NetSimConfig{.loss = 0.10, .latency = 40ms, .jitter = 10ms, .seed = seed});
     }
 
     void say(ClientNode& c, std::string_view line) { c.app().handle_line(line, world.now()); }

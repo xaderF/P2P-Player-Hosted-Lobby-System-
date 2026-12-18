@@ -36,7 +36,8 @@ class ChatBudget {
     /// Spends one line if the budget allows it.
     bool try_spend(platform::TimePoint now) noexcept {
         const double elapsed = std::chrono::duration<double>(now - updated_).count();
-        tokens_ = std::min(limit_.burst, tokens_ + std::max(0.0, elapsed) * limit_.lines_per_second);
+        tokens_ =
+            std::min(limit_.burst, tokens_ + std::max(0.0, elapsed) * limit_.lines_per_second);
         updated_ = now;
         if (tokens_ < 1.0) {
             return false;

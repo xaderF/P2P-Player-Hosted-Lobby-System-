@@ -82,9 +82,9 @@ void MatchmakerServer::sweep(platform::TimePoint now) {
             const auto& b = stats_;
             log("stats: " + std::to_string(registry_.size()) + " lobbies, " +
                 std::to_string(relay_pairs_.size()) + " relay pairs; last " +
-                std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
-                                   now - *last_stats_log_)
-                                   .count()) +
+                std::to_string(
+                    std::chrono::duration_cast<std::chrono::seconds>(now - *last_stats_log_)
+                        .count()) +
                 " s: " + std::to_string(b.requests - a.requests) + " requests, " +
                 std::to_string(b.rate_limited - a.rate_limited) + " rate-limited, " +
                 std::to_string(b.invalid - a.invalid) + " invalid, " +

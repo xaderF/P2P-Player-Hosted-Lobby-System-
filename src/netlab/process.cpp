@@ -47,8 +47,14 @@ std::expected<Process, std::error_code> Process::spawn(const std::vector<std::st
     auto in = make_pipe();
     auto out = make_pipe();
     auto err = make_pipe();
-    if (!in || !out || !err) {
-        return std::unexpected(!in ? in.error() : !out ? out.error() : err.error());
+    if (!in) {
+        return std::unexpected(in.error());
+    }
+    if (!out) {
+        return std::unexpected(out.error());
+    }
+    if (!err) {
+        return std::unexpected(err.error());
     }
 
     // Build argv before forking: the child may only call async-signal-safe
@@ -56,7 +62,9 @@ std::expected<Process, std::error_code> Process::spawn(const std::vector<std::st
     std::vector<char*> args;
     args.reserve(argv.size() + 1);
     for (const auto& a : argv) {
-        args.push_back(const_cast<char*>(a.c_str()));  // execv's signature predates const
+        // execv's signature predates const; it doesn't write to them.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+        args.push_back(const_cast<char*>(a.c_str()));
     }
     args.push_back(nullptr);
 
@@ -67,7 +75,8 @@ std::expected<Process, std::error_code> Process::spawn(const std::vector<std::st
     if (pid == 0) {
         // Child: wire the pipes to fds 0/1/2 (dup2 clears close-on-exec on
         // the copies), then become the program.
-        if (::dup2(in->first.get(), STDIN_FILENO) < 0 || ::dup2(out->second.get(), STDOUT_FILENO) < 0 ||
+        if (::dup2(in->first.get(), STDIN_FILENO) < 0 ||
+            ::dup2(out->second.get(), STDOUT_FILENO) < 0 ||
             ::dup2(err->second.get(), STDERR_FILENO) < 0) {
             ::_exit(126);
         }

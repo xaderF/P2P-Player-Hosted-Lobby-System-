@@ -7,7 +7,7 @@
 namespace p2p::client {
 
 Puncher::Puncher(transport::Endpoint& endpoint, std::uint32_t lobby_id,
-                 std::vector<platform::Address> candidates, platform::TimePoint now,
+                 const std::vector<platform::Address>& candidates, platform::TimePoint now,
                  PuncherConfig config)
     : endpoint_{endpoint},
       lobby_id_{lobby_id},

@@ -61,7 +61,8 @@ void MatchmakerClient::start(Request kind, protocol::Message message, platform::
         message);
 
     if (!protocol::send_raw(endpoint_, server_, message)) {
-        results_.push_back(Failed{kind, "invalid request"});
+        results_.emplace_back(Failed{
+            kind, "invalid request"});  // NOLINT(modernize-use-emplace): a variant needs the type
         return;
     }
     // A new request of the same kind supersedes the old one: its reply, if
@@ -153,7 +154,8 @@ void MatchmakerClient::tick(platform::TimePoint now) {
         }
         if (pending->attempts >= config_.max_attempts) {
             pending.reset();
-            results_.push_back(Failed{kind, "matchmaker not responding"});
+            results_.emplace_back(
+                Failed{kind, "matchmaker not responding"});  // NOLINT(modernize-use-emplace)
             continue;
         }
         protocol::send_raw(endpoint_, server_, pending->message);

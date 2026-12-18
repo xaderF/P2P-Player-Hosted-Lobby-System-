@@ -8,7 +8,7 @@
 #include <system_error>
 #include <vector>
 
-struct pollfd;
+struct pollfd;  // NOLINT(readability-identifier-naming): the POSIX type
 
 namespace p2p::platform {
 

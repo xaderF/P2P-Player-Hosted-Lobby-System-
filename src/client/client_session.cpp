@@ -160,8 +160,7 @@ std::string ClientSession::my_name() const {
     return me != nullptr ? me->name : name_;
 }
 
-ClientSession::ChatResult ClientSession::send_chat(std::string_view text,
-                                                  platform::TimePoint now) {
+ClientSession::ChatResult ClientSession::send_chat(std::string_view text, platform::TimePoint now) {
     if (state_ != State::Joined) {
         return ChatResult::NotJoined;
     }
@@ -199,7 +198,8 @@ void ClientSession::on_snapshot_for_prediction(const protocol::Snapshot& snapsho
         return;  // late and out of order: older than what we already used
     }
     last_snapshot_tick_ = snapshot.tick;
-    const auto it = std::ranges::find(snapshot.players, *my_id_, &protocol::SnapshotPlayer::player_id);
+    const auto it =
+        std::ranges::find(snapshot.players, *my_id_, &protocol::SnapshotPlayer::player_id);
     if (it == snapshot.players.end()) {
         return;
     }
@@ -214,9 +214,9 @@ platform::Duration ClientSession::prediction_settle_time() const {
     // interval later, and takes another one-way trip back. Use the RTT's
     // upper bound (as for resends) for the round trip, plus a tick margin.
     const auto* conn = endpoint_.connection(host_);
-    const platform::Duration rtt =
-        conn != nullptr ? conn->rtt() + (4 * conn->rtt_deviation())
-                        : platform::Duration{std::chrono::milliseconds{500}};
+    const platform::Duration rtt = conn != nullptr
+                                       ? conn->rtt() + (4 * conn->rtt_deviation())
+                                       : platform::Duration{std::chrono::milliseconds{500}};
     return rtt + (game::kTickDuration * (game::kTicksPerSnapshot + 2));
 }
 

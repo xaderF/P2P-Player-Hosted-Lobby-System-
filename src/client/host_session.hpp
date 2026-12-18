@@ -20,8 +20,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "client/lobby_model.hpp"
 #include "client/chat_budget.hpp"
+#include "client/lobby_model.hpp"
 #include "client/log.hpp"
 #include "client/room_view.hpp"
 #include "game/simulation.hpp"

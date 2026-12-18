@@ -38,22 +38,25 @@ class Scenario {
     /// Waits until `name` has printed a line containing `text` at least
     /// `count` times in total.
     void wait_for(const std::string& name, std::string_view text,
-                  std::chrono::milliseconds timeout = std::chrono::seconds{10}, std::size_t count = 1);
+                  std::chrono::milliseconds timeout = std::chrono::seconds{10},
+                  std::size_t count = 1);
     /// Fails if `name` printed `text` (checked against what's been read so far).
     void expect_not(const std::string& name, std::string_view text);
     /// SIGKILL: the process dies without a word.
     void kill(const std::string& name);
     /// SIGINT, then waits for a clean exit.
-    void interrupt(const std::string& name, std::chrono::milliseconds timeout = std::chrono::seconds{5});
+    void interrupt(const std::string& name,
+                   std::chrono::milliseconds timeout = std::chrono::seconds{5});
     /// Waits for `name` to exit with status 0.
-    void wait_exit(const std::string& name, std::chrono::milliseconds timeout = std::chrono::seconds{5});
+    void wait_exit(const std::string& name,
+                   std::chrono::milliseconds timeout = std::chrono::seconds{5});
     /// Collects output for `duration` without waiting on anything.
     void pause(std::chrono::milliseconds duration);
 
     [[nodiscard]] std::uint16_t port(int offset) const noexcept {
         return static_cast<std::uint16_t>(base_port_ + offset);
     }
-    [[nodiscard]] std::string matchmaker_address(std::uint16_t port) const;
+    [[nodiscard]] static std::string matchmaker_address(std::uint16_t port);
     [[nodiscard]] std::size_t count(const std::string& name, std::string_view text) const;
 
     /// Everything each process printed, for the failure report.
@@ -69,7 +72,7 @@ class Scenario {
     Child& child(const std::string& name);
     /// Reads every process's output, waiting at most `timeout` for some.
     void pump(std::chrono::milliseconds timeout);
-    [[noreturn]] void fail(const std::string& what) const;
+    [[noreturn]] static void fail(const std::string& what);
 
     std::string bin_dir_;
     std::uint16_t base_port_;

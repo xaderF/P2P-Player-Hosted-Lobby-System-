@@ -163,9 +163,9 @@ void HostSession::on_connect_request(const platform::Address& from,
     // host or another player.
     auto name = lobby_.unique_name(req.name);
     lobby_.add(*id, name);
-    players_.emplace(from, Player{.id = *id,
-                                  .chat = ChatBudget{chat_limit_, now},
-                                  .last_slow_down = std::nullopt});
+    players_.emplace(
+        from,
+        Player{.id = *id, .chat = ChatBudget{chat_limit_, now}, .last_slow_down = std::nullopt});
     game::add_player(world_, *id);
 
     protocol::send(endpoint_, from, protocol::ConnectAccept{.player_id = *id, .host_id = kHostId},
@@ -299,6 +299,7 @@ RoomView HostSession::room_view() const {
 
 std::vector<std::pair<std::string, platform::Address>> HostSession::player_addresses() const {
     std::vector<std::pair<std::string, platform::Address>> out;
+    out.reserve(players_.size());
     for (const auto& [addr, player] : players_) {
         out.emplace_back(name_of(player.id), addr);
     }

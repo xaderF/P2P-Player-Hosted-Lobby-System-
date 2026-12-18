@@ -13,13 +13,14 @@ namespace {
 
 /// A hold time as a header ack_delay: 100 µs units, saturating at "unknown".
 std::uint16_t encode_ack_delay(platform::Duration held) noexcept {
-    const auto units = std::chrono::duration_cast<std::chrono::microseconds>(held) /
-                       wire::kAckDelayUnit;
+    const auto units =
+        std::chrono::duration_cast<std::chrono::microseconds>(held) / wire::kAckDelayUnit;
     if (units < 0) {
         return 0;
     }
-    return units >= wire::kAckDelayUnknown ? wire::kAckDelayUnknown
-                                           : static_cast<std::uint16_t>(units);
+    return std::cmp_greater_equal(units, wire::kAckDelayUnknown)
+               ? wire::kAckDelayUnknown
+               : static_cast<std::uint16_t>(units);
 }
 
 bool valid_user_message(std::uint8_t type, std::span<const std::byte> payload) {
@@ -264,7 +265,8 @@ void Connection::send_packet(std::uint8_t type, std::span<const std::byte> body,
         .ack = received_.ack(),
         .ack_bits = received_.ack_bits(),
         .salt = salt_,
-        .ack_delay = received_.any() ? encode_ack_delay(now - newest_received_at_) : std::uint16_t{0},
+        .ack_delay =
+            received_.any() ? encode_ack_delay(now - newest_received_at_) : std::uint16_t{0},
     };
 
     std::array<std::byte, kMaxConnectionPacketSize> buffer{};
@@ -304,9 +306,8 @@ void Connection::count_lost(std::uint16_t ack) {
     if (newest_ack_ && !wire::seq_greater_than(ack, *newest_ack_)) {
         return;
     }
-    const std::uint16_t from =
-        newest_ack_ ? static_cast<std::uint16_t>(*newest_ack_ - kWindow + 1)
-                    : static_cast<std::uint16_t>(ack - kWindow + 1);
+    const std::uint16_t from = newest_ack_ ? static_cast<std::uint16_t>(*newest_ack_ - kWindow + 1)
+                                           : static_cast<std::uint16_t>(ack - kWindow + 1);
     const auto distance = static_cast<std::uint16_t>(ack - (newest_ack_ ? *newest_ack_ : ack));
     newest_ack_ = ack;
     if (distance == 0) {

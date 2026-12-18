@@ -64,8 +64,9 @@ TEST_F(RelayIoTest, ProbesToARelayedPeerTakeTheRealPath) {
     relay.set_relayed(kPeer, true);
     std::array<std::byte, wire::kHeaderSize + 1> buf{};
     wire::BufferWriter w{buf};
-    wire::write_header(w, wire::PacketHeader{.type = std::to_underlying(protocol::MessageType::Punch),
-                                             .flags = wire::flag::kConnectionless});
+    wire::write_header(w,
+                       wire::PacketHeader{.type = std::to_underlying(protocol::MessageType::Punch),
+                                          .flags = wire::flag::kConnectionless});
     w.write_u8(0);
     relay.send(kPeer, w.written());
     EXPECT_TRUE(net.take(kPeer).has_value());

@@ -65,6 +65,7 @@ Checks: >
 WarningsAsErrors: ''
 HeaderFilterRegex: 'src/.*'
 CheckOptions:
+  - { key: bugprone-unused-return-value.AllowCastToVoid, value: true }
   - { key: readability-identifier-naming.NamespaceCase,  value: lower_case }
   - { key: readability-identifier-naming.ClassCase,      value: CamelCase  }
   - { key: readability-identifier-naming.StructCase,     value: CamelCase  }

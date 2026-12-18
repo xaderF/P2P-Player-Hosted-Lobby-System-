@@ -38,7 +38,7 @@ void print_usage(std::ostream& out) {
 }
 
 void log(std::string_view line) {
-    std::cout << line << std::endl;
+    std::cout << line << '\n' << std::flush;  // one line at a time: often tailed
 }
 
 int run(std::uint16_t port) {
@@ -65,10 +65,9 @@ int run(std::uint16_t port) {
             protocol::send_raw(endpoint, to, m);
         },
         log, std::random_device{}()};
-    server.set_raw_send([&endpoint](const platform::Address& to, std::uint8_t type,
-                                    std::span<const std::byte> payload) {
-        endpoint.send_raw(to, type, payload);
-    });
+    server.set_raw_send(
+        [&endpoint](const platform::Address& to, std::uint8_t type,
+                    std::span<const std::byte> payload) { endpoint.send_raw(to, type, payload); });
 
     log("matchmaker " + std::string{p2p::kVersion} + " listening on UDP " +
         socket->local_address()->to_string());

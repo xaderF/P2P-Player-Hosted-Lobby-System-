@@ -9,9 +9,9 @@
 #include <iostream>
 
 #include "game/world.hpp"
-#include "wire/header.hpp"
 #include "protocol/send.hpp"
 #include "support/world.hpp"
+#include "wire/header.hpp"
 
 namespace p2p::client {
 namespace {

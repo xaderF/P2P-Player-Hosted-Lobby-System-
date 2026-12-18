@@ -25,7 +25,7 @@ void Scenario::spawn(const std::string& name, std::vector<std::string> argv) {
     if (!process) {
         fail("could not start " + argv[0] + ": " + process.error().message());
     }
-    children_.emplace(name, Child{std::make_unique<Process>(std::move(*process)), {}});
+    children_[name].process = std::make_unique<Process>(std::move(*process));
     order_.push_back(name);
 }
 
@@ -35,13 +35,14 @@ void Scenario::matchmaker(const std::string& name, std::uint16_t port) {
 }
 
 void Scenario::client(const std::string& name, std::vector<std::string> args) {
-    std::vector<std::string> argv{bin_dir_ + "/src/client/peer_client", "--headless", "--name", name};
+    std::vector<std::string> argv{bin_dir_ + "/src/client/peer_client", "--headless", "--name",
+                                  name};
     argv.insert(argv.end(), std::make_move_iterator(args.begin()),
                 std::make_move_iterator(args.end()));
     spawn(name, std::move(argv));
 }
 
-std::string Scenario::matchmaker_address(std::uint16_t port) const {
+std::string Scenario::matchmaker_address(std::uint16_t port) {
     return "127.0.0.1:" + std::to_string(port);
 }
 
@@ -74,7 +75,8 @@ void Scenario::wait_for(const std::string& name, std::string_view text,
     child(name);  // fail early on a typo
     const auto deadline = Clock::now() + timeout;
     while (this->count(name, text) < n) {
-        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
         if (left <= 0ms) {
             fail(name + " never printed '" + std::string{text} + "'" +
                  (n > 1 ? " " + std::to_string(n) + " times" : "") + " within " +
@@ -142,7 +144,8 @@ void Scenario::pump(std::chrono::milliseconds timeout) {
     if (fds.empty()) {
         return;
     }
-    if (::poll(fds.data(), static_cast<nfds_t>(fds.size()), static_cast<int>(timeout.count())) <= 0) {
+    if (::poll(fds.data(), static_cast<nfds_t>(fds.size()), static_cast<int>(timeout.count())) <=
+        0) {
         return;
     }
     for (std::size_t i = 0; i < fds.size(); ++i) {
@@ -167,7 +170,7 @@ std::string Scenario::dump() const {
     return out;
 }
 
-void Scenario::fail(const std::string& what) const {
+void Scenario::fail(const std::string& what) {
     throw ScenarioFailure{what};
 }
 
@@ -197,7 +200,7 @@ constexpr std::array<const char*, 3> kPlayers = {"bob", "carol", "dave"};
 /// alice hosts 'friday' through the matchmaker on port(0).
 void host_friday(Scenario& s, std::vector<std::string> extra = {}) {
     s.matchmaker("mm", s.port(0));
-    std::vector<std::string> args{"--matchmaker", s.matchmaker_address(s.port(0)), "--port",
+    std::vector<std::string> args{"--matchmaker", Scenario::matchmaker_address(s.port(0)), "--port",
                                   std::to_string(s.port(1))};
     args.insert(args.end(), extra.begin(), extra.end());
     s.client("alice", std::move(args));
@@ -207,7 +210,7 @@ void host_friday(Scenario& s, std::vector<std::string> extra = {}) {
 }
 
 void join_friday(Scenario& s, const std::string& name, std::vector<std::string> extra = {}) {
-    std::vector<std::string> args{"--matchmaker", s.matchmaker_address(s.port(0))};
+    std::vector<std::string> args{"--matchmaker", Scenario::matchmaker_address(s.port(0))};
     args.insert(args.end(), extra.begin(), extra.end());
     s.client(name, std::move(args));
     s.wait_for(name, "lobby browser");
@@ -244,7 +247,8 @@ void lossy_join(Scenario& s) {
     // 25% loss each way on every hop the joiner touches (matchmaker
     // requests, the punch, the handshake): retries carry it through.
     host_friday(s);
-    join_friday(s, "bob", {"--simulate-loss", "25", "--simulate-lag", "30", "--simulate-jitter", "10"});
+    join_friday(s, "bob",
+                {"--simulate-loss", "25", "--simulate-lag", "30", "--simulate-jitter", "10"});
     for (int i = 1; i <= 5; ++i) {
         s.say("bob", "line " + std::to_string(i));
     }
@@ -293,7 +297,7 @@ void matchmaker_restart(Scenario& s) {
     s.say("bob", "still connected");
     s.wait_for("alice", "<bob> still connected");
     // And new players find it on the new matchmaker.
-    s.client("carol", {"--matchmaker", s.matchmaker_address(s.port(0))});
+    s.client("carol", {"--matchmaker", Scenario::matchmaker_address(s.port(0))});
     s.wait_for("carol", "lobby browser");
     s.say("carol", "/list");
     s.wait_for("carol", "friday  2/4");

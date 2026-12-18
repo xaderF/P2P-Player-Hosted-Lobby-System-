@@ -116,9 +116,9 @@ int main(int argc, char** argv) {
             ++failed;
         }
     }
-    std::cout << (failed == 0 ? "all " + std::to_string(run.size()) + " passed"
-                              : std::to_string(failed) + " of " + std::to_string(run.size()) +
-                                    " failed")
+    std::cout << (failed == 0
+                      ? "all " + std::to_string(run.size()) + " passed"
+                      : std::to_string(failed) + " of " + std::to_string(run.size()) + " failed")
               << "\n";
     return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

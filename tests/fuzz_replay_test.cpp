@@ -34,11 +34,13 @@ std::vector<std::byte> mutate(std::vector<std::byte> v, std::mt19937& rng) {
     std::uniform_int_distribution<int> byte{0, 255};
     for (int i = 0, n = std::uniform_int_distribution<int>{1, 4}(rng); i < n; ++i) {
         const auto op = std::uniform_int_distribution<int>{0, 2}(rng);
-        const auto at = v.empty() ? 0 : std::uniform_int_distribution<std::size_t>{0, v.size() - 1}(rng);
+        const auto at =
+            v.empty() ? 0 : std::uniform_int_distribution<std::size_t>{0, v.size() - 1}(rng);
         if (op == 0 && !v.empty()) {
             v[at] = static_cast<std::byte>(byte(rng));
         } else if (op == 1) {
-            v.insert(v.begin() + static_cast<std::ptrdiff_t>(at), static_cast<std::byte>(byte(rng)));
+            v.insert(v.begin() + static_cast<std::ptrdiff_t>(at),
+                     static_cast<std::byte>(byte(rng)));
         } else if (!v.empty()) {
             v.erase(v.begin() + static_cast<std::ptrdiff_t>(at));
         }
@@ -81,7 +83,8 @@ std::vector<std::vector<std::byte>> saved_corpus(const std::string& target) {
         std::ifstream in{entry.path(), std::ios::binary};
         const std::vector<char> raw{std::istreambuf_iterator<char>{in}, {}};
         std::vector<std::byte> bytes(raw.size());
-        std::ranges::transform(raw, bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
+        std::ranges::transform(raw, bytes.begin(),
+                               [](char c) { return static_cast<std::byte>(c); });
         out.push_back(std::move(bytes));
     }
     return out;

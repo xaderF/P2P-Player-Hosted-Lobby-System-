@@ -6,7 +6,8 @@
 
 #include "targets.hpp"
 
-extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+extern "C" int LLVMFuzzerTestOneInput(  // NOLINT(readability-identifier-naming): libFuzzer ABI
+    const std::uint8_t* data, std::size_t size) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): libFuzzer's ABI
     p2p::fuzz::header(std::span{reinterpret_cast<const std::byte*>(data), size});
     return 0;
