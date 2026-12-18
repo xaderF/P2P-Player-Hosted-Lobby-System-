@@ -311,6 +311,39 @@ TEST_F(RelayTest, ForwardsBetweenIntroducedPeersInBothDirections) {
     EXPECT_EQ(server.relay_pairs(), 1U);
 }
 
+TEST_F(MatchmakerServerTest, OneIpCannotFillTheRegistryFromManyPorts) {
+    for (std::uint16_t port = 1000; port < 1100; ++port) {
+        request(Address::from_octets(203, 0, 113, 50, port),
+                pr::CreateLobby{.request_id = 1, .name = "spam", .max_players = 4});
+    }
+    EXPECT_EQ(server.lobbies().size(), MatchmakerConfig{}.max_lobbies_per_ip);
+    EXPECT_FALSE(sent_of<pr::MmError>().empty());
+    create_lobby("honest");  // someone else is unaffected
+    EXPECT_EQ(server.lobbies().size(), MatchmakerConfig{}.max_lobbies_per_ip + 1);
+}
+
+TEST_F(MatchmakerServerTest, SpoofedJoinFloodsAreCappedPerLobby) {
+    // 100 joins in one instant, each from a different (spoofed) address:
+    // per-IP limits see 100 newcomers. Without a per-lobby cap the host
+    // would get 300 introductions and probe 100 strangers.
+    const auto id = create_lobby();
+    for (std::uint8_t i = 0; i < 100; ++i) {
+        request(Address::from_octets(192, 0, 2, i, 5000), pr::JoinLobby{.request_id = 1, .lobby_id = id});
+    }
+    std::size_t to_host = 0;
+    for (const auto& [to, m] : sent_of<pr::Introduce>()) {
+        to_host += to == kHost ? 1 : 0;
+    }
+    EXPECT_LE(to_host, 8U * 3U) << "burst of 8 joins, 3 copies each";
+    EXPECT_GE(server.stats().joins_limited, 92U);
+
+    // The budget refills: an honest joiner a few seconds later gets in.
+    sent.clear();
+    now += 5s;
+    request(kJoiner, pr::JoinLobby{.request_id = 2, .lobby_id = id});
+    EXPECT_EQ(sent_of<pr::Introduce>().size(), 4U);
+}
+
 TEST_F(RelayTest, FastPathForwardsTheSameBytes) {
     // With raw sending (as main() sets up), the forwarded envelope must be
     // byte-for-byte what the typed path would have encoded.

@@ -44,6 +44,8 @@ class LobbyRegistry {
 
     [[nodiscard]] Lobby* find(std::uint32_t id);
     [[nodiscard]] Lobby* find_by_host(const platform::Address& host_public);
+    /// Lobbies hosted from this IP, on any port.
+    [[nodiscard]] std::size_t count_by_ip(std::uint32_t ip) const;
     bool remove(std::uint32_t id);
 
     /// Listed lobbies (not `unlisted`) whose name contains `search` (ASCII

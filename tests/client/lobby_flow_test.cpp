@@ -125,6 +125,21 @@ TEST_F(LobbyFlowTest, HostLeavingUnlistsTheLobbyAndSendsPlayersBack) {
     EXPECT_FALSE(bob.app().finished()) << "with a matchmaker, players return to the browser";
 }
 
+/// A host listed on the matchmaker only accepts peers the matchmaker
+/// introduced: someone who learned its address can't connect directly
+/// (or fill its slots with spoofed Hellos). Joining properly still works.
+TEST_F(LobbyFlowTest, StrangersCannotConnectToAListedHostDirectly) {
+    auto& alice = hosted_lobby();
+    auto& mallory = world.add_client(kCarol, "mallory", std::nullopt);
+    mallory.app().connect(kAlice, 0, world.now());
+    ASSERT_TRUE(wait_for(mallory, "could not connect", 10s)) << mallory.dump();
+    EXPECT_FALSE(alice.saw("mallory joined")) << alice.dump();
+
+    auto& bob = player(kBob, "bob");
+    say(bob, "/join friday");
+    EXPECT_TRUE(wait_for(bob, "joined the lobby")) << bob.dump();
+}
+
 TEST_F(LobbyFlowTest, KilledHostsLobbyExpires) {
     auto& alice = hosted_lobby();
     alice.kill();

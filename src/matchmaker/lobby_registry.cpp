@@ -37,6 +37,11 @@ Lobby* LobbyRegistry::find(std::uint32_t id) {
     return it == lobbies_.end() ? nullptr : &it->second;
 }
 
+std::size_t LobbyRegistry::count_by_ip(std::uint32_t ip) const {
+    return static_cast<std::size_t>(std::ranges::count_if(
+        lobbies_, [ip](const auto& entry) { return entry.second.host_public.ip() == ip; }));
+}
+
 Lobby* LobbyRegistry::find_by_host(const platform::Address& host_public) {
     for (auto& [id, lobby] : lobbies_) {
         if (lobby.host_public == host_public) {

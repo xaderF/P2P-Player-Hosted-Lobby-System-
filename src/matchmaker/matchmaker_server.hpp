@@ -24,6 +24,10 @@ namespace p2p::matchmaker {
 struct MatchmakerConfig {
     platform::Duration lobby_ttl = std::chrono::seconds{15};
     std::size_t max_lobbies = 1000;
+    /// Lobbies one public IP may host at once, across all its ports. One
+    /// machine could otherwise list hundreds (a port each) and fill the
+    /// registry. Not 1: carrier-grade NAT puts many homes behind one IP.
+    std::size_t max_lobbies_per_ip = 16;
     RateLimiterConfig rate{};
     /// Heartbeats get their own budget, so many hosts behind one shared
     /// public IP (campus, carrier NAT) don't starve each other's requests

@@ -114,7 +114,8 @@ void MatchmakerServer::on(const platform::Address& from, const protocol::CreateL
         registry_.remove(existing->id);
     }
 
-    if (registry_.size() >= config_.max_lobbies) {
+    if (registry_.size() >= config_.max_lobbies ||
+        registry_.count_by_ip(from.ip()) >= config_.max_lobbies_per_ip) {
         error(from, m.request_id, MmErrorCode::ServerFull);
         return;
     }
